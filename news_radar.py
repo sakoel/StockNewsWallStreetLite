@@ -11,9 +11,11 @@ SEC_UA = os.environ.get("SEC_UA", "news-radar contact@example.com")  # SEC requi
 SEEN_FILE = "seen.json"
 
 WATCH = ("NVDA GOOG META TTWO DRAM AXTI IREN MRVL LITE COHR CBRS ANT ASTS FLY OKLO SYM LEU FRMI "
-         "BE FCEL TSLA SPCX INTC ISRG SYK ADSK SPGI AVGO TSM MU AMD NBIS CRWV").split()
+         "BE FCEL TSLA SPCX INTC ISRG SYK ADSK SPGI AVGO TSM MU AMD NBIS CRWV "
+         "LAES ARQQ BTQ QUBT IONQ RGTI QBTS PANW ZS CRWD NET FTNT OKTA BAH LDOS "
+         "ALAB CRDO AAOI VRT GEV CEG VST SMR RKLB MDB DELL ORCL MSFT AMZN").split()
 # Company names (headlines often use the name, not the ticker)
-NAMES = {"nvidia": "NVDA", "alphabet": "GOOG", "take-two": "TTWO", "axt inc": "AXTI", "iren": "IREN",
+NAMES = {"nvidia": "NVDA", "alphabet": "GOOG", "google": "GOOG", "meta platforms": "META", "take-two": "TTWO", "axt inc": "AXTI", "iren": "IREN",
          "marvell": "MRVL", "lumentum": "LITE", "coherent": "COHR", "cerebras": "CBRS", "ast spacemobile": "ASTS",
          "firefly": "FLY", "oklo": "OKLO", "symbotic": "SYM", "centrus": "LEU", "fermi": "FRMI",
          "bloom energy": "BE", "fuelcell energy": "FCEL", "intuitive surgical": "ISRG", "stryker": "SYK",
@@ -23,8 +25,8 @@ NAMES = {"nvidia": "NVDA", "alphabet": "GOOG", "take-two": "TTWO", "axt inc": "A
 GIANTS = r"nvidia|openai|anthropic|spacex|xai|microsoft|google|alphabet|amazon|aws|meta|oracle|apple|tesla|broadcom|department of (defense|energy|war)|nasa|space force"
 GOOD = r"agreement|contract|order|award|partnership|collaborat|selected|supply|purchase|raises? (guidance|outlook)|record|approval|added to (the )?(s&p|nasdaq)"
 BAD = r"offering|at-the-market|dilut|going concern|guidance cut|lowers? (guidance|outlook)|delay|recall|investigation|subpoena|downgrade|terminat"
-RUMOR = r"sources say|sources said|people familiar|according to (people|sources)|reportedly|in talks|talks to|\bnears?\b|nearing|- report\b|bloomberg reports|reuters reports|exclusive|rumou?r|leak|considering|exploring a sale|weighs"
-JUNK = r"motley|zacks|should you|here's what i think|is it a buy|stocks? to buy|smart money|reasons to|what a repeat|could make you|millionaire|pelosi|\?$"
+RUMOR = r"sources say|sources said|people familiar|according to (people|sources)|reportedly|\btalks\b|report of|\bnears?\b|nearing|- report\b|bloomberg reports|reuters reports|exclusive|rumou?r|leak|considering|exploring a sale|weighs"
+JUNK = r"motley|zacks|should you|here's what i think|is it a buy|stocks? to buy|smart money|reasons to|what a repeat|could make you|millionaire|pelosi|would be worth|betting big|this \$|\?$"
 MAX_POSTS = 12   # per run; best scores first, the rest go in one summary line
 SOFT = r"memorandum of understanding|\bmou\b|letter of intent|\bloi\b|collaborat|explore|pilot|permit"
 MONEY = re.compile(r"\$\s?(\d+(?:\.\d+)?)\s?(billion|million|bn|mn|b|m)\b", re.I)
@@ -36,8 +38,16 @@ FEEDS = [
     "https://www.prnewswire.com/rss/technology-latest-news/technology-latest-news-list.rss",
     "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=8-K&count=100&output=atom",
 ] + [f"https://feeds.finance.yahoo.com/rss/2.0/headline?s={t}&region=US&lang=en-US" for t in WATCH]
+# Reddit buzz (rumor stage often shows up here first; treat as unverified)
+FEEDS += [f"https://www.reddit.com/r/{r}/new/.rss" for r in ["stocks", "wallstreetbets", "investing", "StockMarket"]]
 # Google News search feeds catch stories that aren't press releases (e.g. permits, filings dug up by reporters)
-for q in ['"Nvidia" partnership', '"SpaceX" OR "xAI" supplier order', 'Bloom Energy SpaceX', 'TCEQ permit data center']:
+for q in ['"Nvidia" partnership', '"SpaceX" OR "xAI" supplier order', 'Bloom Energy SpaceX', 'TCEQ permit data center',
+          # rumor hunters: the "sources say" stage, before it's official
+          '"sources say" (acquisition OR merger OR deal OR stake)', '"people familiar" (Nvidia OR OpenAI OR Anthropic OR Microsoft OR Amazon OR Google OR Meta)',
+          '"in talks" (AI OR chips OR data center OR nuclear OR satellite)', 'exclusive Reuters technology', 'Bloomberg "is said to"',
+          # theme hunters: new narratives like PQC
+          'post-quantum OR "quantum-safe" OR "encryption broken"', 'NSA OR CISA advisory encryption', 'Pentagon contract award AI OR space OR drone',
+          'DOE OR NRC nuclear award OR approval', 'FDA approval OR "breakthrough designation"', '"added to S&P 500" OR "join the S&P 500" OR "Nasdaq-100"']:
     FEEDS.append("https://news.google.com/rss/search?q=" + requests.utils.quote(q + " when:1d") + "&hl=en-US&gl=US&ceid=US:en")
 
 
@@ -48,17 +58,40 @@ def load_seen():
         return set()
 
 
+# Big world events with no company named: posted as THEME so we can map who benefits
+THEMES = (r"encryption (broken|cracked)|break(s|ing)? (rsa|encryption)|post-quantum|quantum.?safe|quantum (breakthrough|advantage)"
+          r"|export (ban|control|restriction)|rare earth|tariff|sanction|chip ban"
+          r"|grid (emergency|failure)|blackout|power shortage|data center (moratorium|ban)"
+          r"|cyber ?attack|ransomware|data breach|outage"
+          r"|executive order|national security|pentagon|nato|invasion|missile|ceasefire|war\b"
+          r"|pandemic|outbreak|fda approv|breakthrough designation"
+          r"|nuclear (approval|license|deal)|uranium|fusion"
+          r"|bitcoin (crash|surge)|stablecoin|crypto (bill|ban)"
+          r"|ai (breakthrough|model release)|agi\b")
+LISTED = re.compile(r"\((?:nasdaq|nyse|nyse american|amex|otcqb|otcqx|tsx|tsxv|cboe)\s*:\s*([a-z.]{1,6})\)", re.I)
+
+
 def score(title, summary):
     text = f"{title} {summary}".lower()
-    tickers = [t for t in WATCH if re.search(rf"\b{t.lower()}\b", text) or re.search(rf"\(\w*:?\s?{t}\)", f"{title} {summary}")]
-    tickers += [t for name, t in NAMES.items() if name in text and t not in tickers]
+    raw = f"{title} {summary}"
+    AMBIG = {"BE", "MU", "ANT", "FLY", "SYM", "NET", "ON"}  # tickers that are also normal words
+    tickers = [t for t in WATCH if (t not in AMBIG and re.search(rf"\b{t.lower()}\b", text))
+               or re.search(rf"\${t}\b|\(\w*:?\s?{t}\)", raw)]
+    tickers += [t for name, t in NAMES.items() if re.search(rf"\b{re.escape(name)}\b", text) and t not in tickers]
     giant = re.search(GIANTS, text)
     if re.search(JUNK, title.lower().strip()):
         return None
     good, bad, soft = re.search(GOOD, text), re.search(BAD, text), re.search(SOFT, text)
     rumor = re.search(RUMOR, text)
     money = MONEY.search(f"{title} {summary}")
+    theme = re.search(THEMES, text)
+    other = [m.upper() for m in LISTED.findall(raw) if m.upper() not in tickers]   # any listed company in a release
+    if other and (money or good or rumor):
+        tickers += [f"{t}(new)" for t in other[:3]]
     if not (tickers or giant):
+        if theme and (rumor or bad or good or money or True):
+            return dict(tickers=[], giant="", label="THEME", kind=f"theme: {theme.group(0)}", money=money.group(0) if money else "",
+                        pts=4 + 2 * bool(rumor))
         return None
     if not (good or bad or money or rumor or (soft and giant)):
         return None
@@ -70,7 +103,7 @@ def score(title, summary):
 
 
 def post(item, s):
-    emoji = {"GOOD": "🟢", "BAD": "🔴", "WATCH": "🟡", "RUMOR": "🟠"}[s["label"]]
+    emoji = {"GOOD": "🟢", "BAD": "🔴", "WATCH": "🟡", "RUMOR": "🟠", "THEME": "🟣"}[s["label"]]
     tick = " ".join(f"${t}" for t in s["tickers"]) or "(no watch ticker)"
     msg = (f"{emoji} **{s['label']}** · {tick} · score {s['pts']}\n"
            f"**{item['title'][:220]}**\n"
@@ -80,14 +113,31 @@ def post(item, s):
     time.sleep(1.2)  # stay under Discord's rate limit
 
 
+def finnhub_items():
+    key = os.environ.get("FINNHUB_KEY")
+    if not key:
+        return []
+    out = []
+    try:
+        for it in requests.get(f"https://finnhub.io/api/v1/news?category=general&token={key}", timeout=20).json()[:100]:
+            out.append({"title": it.get("headline", ""), "summary": it.get("summary", ""), "link": it.get("url", "")})
+    except Exception as e:
+        print("finnhub error", e)
+    return out
+
+
 def main():
     seen = load_seen()
     new_seen = set(seen)
     hits, queue, titles = 0, [], set()
-    for url in FEEDS:
+    extra = finnhub_items()
+    for url in FEEDS + (["FINNHUB"] if extra else []):
         try:
             headers = {"User-Agent": SEC_UA} if "sec.gov" in url else {"User-Agent": "Mozilla/5.0 news-radar"}
-            feed = feedparser.parse(requests.get(url, headers=headers, timeout=20).content)
+            if url == "FINNHUB":
+                feed = feedparser.FeedParserDict(entries=extra)
+            else:
+                feed = feedparser.parse(requests.get(url, headers=headers, timeout=20).content)
         except Exception as e:
             print("feed error", url, e)
             continue
