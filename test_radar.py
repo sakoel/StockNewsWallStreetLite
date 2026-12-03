@@ -1,0 +1,50 @@
+"""Fixed test set of real headlines. Run `python test_radar.py` before changing settings; every line must say OK."""
+import os
+os.environ.setdefault("DISCORD_WEBHOOK", "")
+import news_radar as n
+
+YAHOO, GNEWS, WIRE, REDDIT = "feeds.finance.yahoo.com", "news.google.com", "globenewswire", "reddit.com"
+CASES = [
+    # (title, source, expected kind or None, expected scoop?)
+    ("Exclusive-Anthropic plans announcement around the security of post-quantum encryption, sources say - Reuters", GNEWS, "RUMOR", True),
+    ("Tesla and SpaceX aiming to announce merger by Christmas, sources say - CNBC", GNEWS, "RUMOR", True),
+    ("Meta nears AI chip deals worth tens of billions with Crux AI, Google - Bloomberg", GNEWS, "RUMOR", True),
+    ("Meta nears AI chip deals with Google - WinBuzzer", GNEWS, "RUMOR", False),          # same rumor, weak source alone
+    ("Firefly Aerospace (NASDAQ: FLY) signs $1.3 billion engine agreement with AST SpaceMobile", WIRE, "DEAL", True),
+    ("Acme Robotics (NYSE: ACMR) wins $400 million Army contract", WIRE, "DEAL", True),
+    ("Cerebras and NVIDIA collaborate to accelerate agentic inference", WIRE, "DEAL", False),  # collaboration, no $
+    ("IREN announces $2 billion at-the-market offering - Reuters", GNEWS, "RISK", True),      # dilution on a holding
+    ("US weighs new chip export ban on China, sources say - Reuters", GNEWS, "RUMOR", True),
+    ("NSA advisory urges faster post-quantum encryption upgrades - Associated Press", GNEWS, "THEME", True),
+    ("Two Reasons To Stay Away From Broadcom Stock Now", YAHOO, None, False),
+    ("Bloom Energy Stock Has Soared More Than 30% in 2 Days. Here's What I Think of It Now.", YAHOO, None, False),
+    ("IonQ Lost 25%: Near 200% Gains to Materialize According to This Wall Street Pro", YAHOO, None, False),
+    ("Is Nvidia a buy right now?", YAHOO, None, False),
+    ("Local bakery opens new store", YAHOO, None, False),
+    ("Elon Musk: Tesla FSD will soon let you fall asleep at your destination", YAHOO, None, False),
+]
+fails = 0
+for title, src, kind, scoop in CASES:
+    c = n.classify(title, "", src)
+    got_kind, got_scoop = (c["kind"] if c else None), (n.is_scoop(c, 1) if c else False)
+    ok = got_kind == kind and got_scoop == scoop
+    fails += not ok
+    print("OK  " if ok else "FAIL", f"{title[:70]:70} kind={got_kind} scoop={got_scoop}" + ("" if ok else f"  (want {kind}/{scoop})"))
+
+# grouping: 5 rewordings of one story must become 1 story; a different Meta story stays separate
+T = ["Meta nears AI chip, cloud deals worth billions: sources", "AI Chips: Meta Nears Two Deals to Rent Google Tensor Processing Units",
+     "Meta reportedly nears a Google chip lease that would eat most of Crux's 2027 capacity", "Meta Nears Big AI Chip-Leasing Deal With Crux AI",
+     "Google TPU Lease: Meta Nears Deal for 75% of Blackstone-Backed Crux AI Capacity", "Meta and Microsoft join talks for AI data centers in Japan"]
+groups = []
+for t in T:
+    c = n.classify(t, "", GNEWS); w, k = n.words(t), (c["tick"][0], c["kind"])
+    for g in groups:
+        if n.same_story(w, g[0], k, g[1]):
+            g[0] |= w; g[2] += 1; break
+    else:
+        groups.append([w, k, 1])
+ok = [g[2] for g in groups] == [5, 1]
+fails += not ok
+print("OK  " if ok else "FAIL", f"story grouping -> {[g[2] for g in groups]} (want [5, 1])")
+print(f"\n{len(CASES) + 1 - fails}/{len(CASES) + 1} passed")
+raise SystemExit(1 if fails else 0)
