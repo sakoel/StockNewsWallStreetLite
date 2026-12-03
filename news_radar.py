@@ -163,7 +163,7 @@ def ping(ticks):
 
 
 def main():
-    st = {"seen": [], "posted": [], "movers": {}, "day": "", "count": 0}
+    st = {"seen": [], "posted": [], "movers": {}, "day": "", "count": 0, "heads": {}}
     try:
         st.update(json.load(open(STATE_FILE)))
     except Exception:
@@ -200,6 +200,14 @@ def main():
             else:
                 stories.append([c, w, k, 1, e.get("link", "")])
 
+    # remember the latest headline per ticker for 48h (so a MOVER can explain itself even if the news came earlier)
+    st["heads"] = {t: v for t, v in st.get("heads", {}).items() if now - v[0] < 48 * 3600}
+    for c, w, k, n, link in sorted(stories, key=lambda s: -s[3]):
+        for t in c["tick"]:
+            st["heads"].setdefault(t, [now, c["title"]])
+        if c["theme"]:
+            st["heads"].setdefault("theme:" + c["theme"], [now, c["title"]])
+
     # 2) archive everything (for looking back)
     new_file = not os.path.exists(ARCHIVE)
     with open(ARCHIVE, "a", newline="") as f:
@@ -225,6 +233,8 @@ def main():
         for p in st["posted"]:
             if t in p.get("tick", []):
                 return p["title"]
+        if t in st["heads"]:
+            return st["heads"][t][1]
         return "no headline found yet (check for rumors)"
     mv = {t: v for t, v in movers().items() if st["movers"].get(t) != ("up" if v[0] > 0 else "down")}
     for side, arrow in (("up", "▲"), ("down", "▼")):
@@ -232,7 +242,7 @@ def main():
         if len(group) >= 3:
             names = ", ".join(f"${t} {arrow}{abs(v[0])}%" for t, v in group[:8])
             alerts.append((30, f"{ping([t for t, _ in group])}🔥 **GROUP MOVE {arrow}** · {len(group)} watched names together: {names}\n"
-                               f"↳ Why (top headline): {why(group[0][0])[:200]}\n↳ Often a theme rotation or a story still building: check for rumors",
+                               f"↳ Why (top headline): {next((why(t) for t, _ in group if not why(t).startswith('no headline')), max(([v[0], v[1]] for k, v in st['heads'].items() if k.startswith('theme:')), default=[0, 'no headline found yet (check for rumors)'])[1])[:200]}\n↳ Often a theme rotation or a story still building: check for rumors",
                            None, [t for t, _ in group], side))
         else:
             for t, (pct, px, pace) in group:
