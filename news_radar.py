@@ -1,167 +1,269 @@
 """
-News radar: reads free news feeds, filters for your tickers/keywords,
-scores each headline, and posts new hits to a Discord channel via webhook.
-Runs every ~5-10 min on GitHub Actions. Research alerts only - no trading.
+News Radar v8 - "price first" design (swing-trader style). Research alerts only, no trading.
+
+Two alert types, everything else is archived quietly:
+  A) MOVER   - a watched stock moves >= MOVE_PCT on unusual volume -> post the move + the headline(s) behind it
+  B) SCOOP   - a credible early story (Reuters/Bloomberg-type "sources say", SEC/company release with $,
+               or a big world THEME) -> post even before the stock moves (the PQC / Nov 30 case)
+All tuning lives in SETTINGS. Run test_radar.py before changing anything.
 """
-import os, re, json, hashlib, time
+import os, re, json, csv, hashlib, time, datetime as dt
 import feedparser, requests
 
-WEBHOOK = os.environ["DISCORD_WEBHOOK"]          # GitHub secret, never in code
-SEC_UA = os.environ.get("SEC_UA", "news-radar contact@example.com")  # SEC requires a UA with email
-SEEN_FILE = "seen.json"
+# ============================ SETTINGS (edit these, not the code) ============================
+MOVE_PCT = 5.0            # mover alert: |% vs prior close| at least this...
+VOL_MULT = 2.0            # ...and today's volume pace at least this x the 20-day average
+MAX_ALERTS_PER_RUN = 4
+MAX_ALERTS_PER_DAY = 12
+PING_USER_ID = os.environ.get("PING_USER_ID", "")   # your Discord user id (optional) -> @mention on top alerts
 
-WATCH = ("NVDA GOOG META TTWO DRAM AXTI IREN MRVL LITE COHR CBRS ANT ASTS FLY OKLO SYM LEU FRMI "
-         "BE FCEL TSLA SPCX INTC ISRG SYK ADSK SPGI AVGO TSM MU AMD NBIS CRWV "
-         "LAES ARQQ BTQ QUBT IONQ RGTI QBTS PANW ZS CRWD NET FTNT OKTA BAH LDOS "
-         "ALAB CRDO AAOI VRT GEV CEG VST SMR RKLB MDB DELL ORCL MSFT AMZN").split()
-# Company names (headlines often use the name, not the ticker)
-NAMES = {"nvidia": "NVDA", "alphabet": "GOOG", "google": "GOOG", "meta platforms": "META", "take-two": "TTWO", "axt inc": "AXTI", "iren": "IREN",
-         "marvell": "MRVL", "lumentum": "LITE", "coherent": "COHR", "cerebras": "CBRS", "ast spacemobile": "ASTS",
-         "firefly": "FLY", "oklo": "OKLO", "symbotic": "SYM", "centrus": "LEU", "fermi": "FRMI",
-         "bloom energy": "BE", "fuelcell energy": "FCEL", "intuitive surgical": "ISRG", "stryker": "SYK",
-         "autodesk": "ADSK", "s&p global": "SPGI", "broadcom": "AVGO", "tsmc": "TSM", "micron": "MU",
-         "nebius": "NBIS", "coreweave": "CRWV", "sivers": "SIVE.ST", "tesla": "TSLA", "spacex": "SPCX", "intel": "INTC", "crowdstrike": "CRWD", "zscaler": "ZS", "palo alto networks": "PANW", "cloudflare": "NET", "fortinet": "FTNT", "okta": "OKTA", "sealsq": "LAES", "arqit": "ARQQ", "ionq": "IONQ", "rigetti": "RGTI", "d-wave": "QBTS", "booz allen": "BAH", "leidos": "LDOS", "astera labs": "ALAB", "credo": "CRDO", "vertiv": "VRT", "ge vernova": "GEV", "constellation energy": "CEG", "vistra": "VST", "nuscale": "SMR", "rocket lab": "RKLB", "mongodb": "MDB", "oracle": "ORCL", "microsoft": "MSFT", "amazon": "AMZN"}
-# Big partners whose names make a small company's headline important
-GIANTS = r"nvidia|openai|anthropic|spacex|xai|microsoft|google|alphabet|amazon|aws|meta|oracle|apple|tesla|broadcom|department of (defense|energy|war)|nasa|space force"
-GOOD = r"agreement|acqui|takeover|merger|buyout|contract|order|award|partnership|collaborat|selected|supply|purchase|raises? (guidance|outlook)|record|approval|added to (the )?(s&p|nasdaq)"
-BAD = r"offering|at-the-market|dilut|going concern|guidance cut|lowers? (guidance|outlook)|delay|recall|investigation|subpoena|downgrade|terminat"
-RUMOR = r"sources say|sources said|people familiar|according to (people|sources)|reportedly|\btalks\b|report of|\bnears?\b|nearing|- report\b|bloomberg reports|reuters reports|exclusive|rumou?r|\bleak(s|ed)?\b|considering|exploring a sale|weighs"
-JUNK = r"motley|zacks|should you|here's what i think|is it a buy|stocks? to buy|smart money|reasons to|what a repeat|could make you|millionaire|pelosi|would be worth|betting big|this \$|\?$"
-MAX_POSTS = 12   # per run; best scores first, the rest go in one summary line
+HOLDINGS = "NVDA GOOG META TTWO DRAM AXTI IREN".split()     # pings when these move or have a scoop
+BASKET = ("MRVL LITE COHR CBRS ANT ASTS FLY OKLO SYM LEU FRMI BE FCEL TSLA SPCX INTC ISRG SYK ADSK SPGI AVGO TSM MU AMD "
+          "NBIS CRWV LAES ARQQ BTQ QUBT IONQ RGTI QBTS PANW ZS CRWD NET FTNT OKTA BAH LDOS ALAB CRDO AAOI VRT GEV CEG "
+          "VST SMR RKLB MDB DELL ORCL MSFT AMZN").split()
+WATCH = HOLDINGS + BASKET
+NAMES = {"nvidia": "NVDA", "alphabet": "GOOG", "google": "GOOG", "meta platforms": "META", "take-two": "TTWO",
+         "axt inc": "AXTI", "iren": "IREN", "marvell": "MRVL", "lumentum": "LITE", "coherent": "COHR", "cerebras": "CBRS",
+         "anthropic": "ANT", "ast spacemobile": "ASTS", "firefly": "FLY", "oklo": "OKLO", "symbotic": "SYM", "centrus": "LEU",
+         "fermi": "FRMI", "bloom energy": "BE", "fuelcell": "FCEL", "tesla": "TSLA", "spacex": "SPCX", "intel": "INTC",
+         "intuitive surgical": "ISRG", "stryker": "SYK", "autodesk": "ADSK", "s&p global": "SPGI", "broadcom": "AVGO",
+         "tsmc": "TSM", "micron": "MU", "nebius": "NBIS", "coreweave": "CRWV", "sealsq": "LAES", "arqit": "ARQQ",
+         "ionq": "IONQ", "rigetti": "RGTI", "d-wave": "QBTS", "palo alto networks": "PANW", "zscaler": "ZS",
+         "crowdstrike": "CRWD", "cloudflare": "NET", "fortinet": "FTNT", "okta": "OKTA", "booz allen": "BAH",
+         "leidos": "LDOS", "astera labs": "ALAB", "credo": "CRDO", "applied optoelectronics": "AAOI", "vertiv": "VRT",
+         "ge vernova": "GEV", "constellation energy": "CEG", "vistra": "VST", "nuscale": "SMR", "rocket lab": "RKLB",
+         "mongodb": "MDB", "dell": "DELL", "oracle": "ORCL", "microsoft": "MSFT", "amazon": "AMZN", "sivers": "SIVE.ST"}
+AMBIG = {"BE", "MU", "ANT", "FLY", "SYM", "NET", "ON", "DELL"}   # tickers that are normal words: need $BE / (NYSE: BE) / name
+
+GIANTS = r"nvidia|openai|anthropic|spacex|xai|microsoft|google|alphabet|amazon|aws|meta|oracle|apple|tesla|broadcom|pentagon|department of (defense|energy|war)|nasa|space force"
+DEAL = r"agreement|collaborat|partner|acqui|takeover|merger|buyout|contract|order|award|partnership|selected|supply deal|purchase|raises? (guidance|outlook)|approval|added to (the )?(s&p|nasdaq)|join(s)? the (s&p|nasdaq)"
+RISK = r"offering|at-the-market|dilut|going concern|guidance cut|lowers? (guidance|outlook)|delay|recall|investigation|subpoena|terminat|bankrupt|ban\b"
+RUMOR = r"sources say|sources said|people familiar|according to (people|sources)|reportedly|\btalks\b|\bnears\b|nearing|is said to|exclusive[-:]|rumou?r|\bleak(s|ed)?\b|exploring a sale|weighs"
 SOFT = r"memorandum of understanding|\bmou\b|letter of intent|\bloi\b|collaborat|explore|pilot|permit"
+THEMES = (r"encryption (broken|cracked)|break(s|ing)? (rsa|encryption)|post-quantum|quantum.?safe|export (ban|control)|chip ban|rare earth"
+          r"|grid emergency|data center (moratorium|ban)|executive order|cyber ?attack|fda approv|breakthrough designation"
+          r"|nuclear (license|approval)|nsa advisory|cisa")
+JUNK = (r"motley|zacks|should you|here's what i think|is it a buy|stocks? to buy|smart money|reasons to|could make you|millionaire"
+        r"|pelosi|would be worth|betting big|this \$|wall street pro|top pick|\d+% (gains|upside)|price prediction|\?$")
+TIER1 = r"sec\.gov|globenewswire|prnewswire|businesswire|nvidianews|\.gov"
+TIER2 = r"reuters|bloomberg|wall street journal|wsj|cnbc|financial times|\bft\b|the information|associated press|barron"
 MONEY = re.compile(r"\$\s?(\d+(?:\.\d+)?)\s?(billion|million|bn|mn|b|m)\b", re.I)
+LISTED = re.compile(r"\((?:nasdaq|nyse|nyse american|otcqb|otcqx|tsx|tsxv|cboe)\s*:\s*([a-z.]{1,6})\)", re.I)
+STOP = set("the a an and or of to in on for with as at by from is are be its it this that after over into new says said "
+           "report reports reportedly nears near deal deals stock stocks shares inc corp".split())
 
-FEEDS = [
-    "https://nvidianews.nvidia.com/releases.xml",
-    "https://www.globenewswire.com/RssFeed/subjectcode/27-Mergers%20And%20Acquisitions/feedTitle/GlobeNewswire",
-    "https://www.globenewswire.com/RssFeed/industry/9576-Semiconductors/feedTitle/GlobeNewswire",
-    "https://www.prnewswire.com/rss/technology-latest-news/technology-latest-news-list.rss",
-    "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=8-K&count=100&output=atom",
-] + [f"https://feeds.finance.yahoo.com/rss/2.0/headline?s={t}&region=US&lang=en-US" for t in WATCH]
-# Reddit buzz (rumor stage often shows up here first; treat as unverified)
-FEEDS += [f"https://www.reddit.com/r/{r}/new/.rss" for r in ["stocks", "wallstreetbets", "investing", "StockMarket"]]
-# Google News search feeds catch stories that aren't press releases (e.g. permits, filings dug up by reporters)
-for q in ['"Nvidia" partnership', '"SpaceX" OR "xAI" supplier order', 'Bloom Energy SpaceX', 'TCEQ permit data center',
-          # rumor hunters: the "sources say" stage, before it's official
-          '"sources say" (acquisition OR merger OR deal OR stake)', '"people familiar" (Nvidia OR OpenAI OR Anthropic OR Microsoft OR Amazon OR Google OR Meta)',
-          '"in talks" (AI OR chips OR data center OR nuclear OR satellite)', 'exclusive Reuters technology', 'Bloomberg "is said to"',
-          # theme hunters: new narratives like PQC
-          'post-quantum OR "quantum-safe" OR "encryption broken"', 'NSA OR CISA advisory encryption', 'Pentagon contract award AI OR space OR drone',
-          'DOE OR NRC nuclear award OR approval', 'FDA approval OR "breakthrough designation"', '"added to S&P 500" OR "join the S&P 500" OR "Nasdaq-100"']:
-    FEEDS.append("https://news.google.com/rss/search?q=" + requests.utils.quote(q + " when:1d") + "&hl=en-US&gl=US&ceid=US:en")
+GNEWS = ['"sources say" (acquisition OR merger OR deal OR stake)', '"people familiar" (Nvidia OR OpenAI OR Anthropic OR Microsoft OR Amazon OR Google OR Meta)',
+         '"in talks" (AI OR chips OR "data center" OR nuclear OR satellite)', 'exclusive Reuters technology', 'Bloomberg "is said to"',
+         'post-quantum OR "quantum-safe" OR "encryption broken"', 'NSA OR CISA advisory', 'Pentagon contract award AI OR space OR drone',
+         'DOE OR NRC nuclear award OR approval', '"added to S&P 500" OR "join the S&P 500" OR "Nasdaq-100"', 'export ban chips China']
+# =============================================================================================
 
-
-def load_seen():
-    try:
-        return set(json.load(open(SEEN_FILE)))
-    except Exception:
-        return set()
+WEBHOOK = os.environ.get("DISCORD_WEBHOOK", "")
+SEC_UA = os.environ.get("SEC_UA", "news-radar contact@example.com")
+STATE_FILE, ARCHIVE = "state.json", "headlines.csv"
+FEEDS = (["https://nvidianews.nvidia.com/releases.xml",
+          "https://www.globenewswire.com/RssFeed/subjectcode/27-Mergers%20And%20Acquisitions/feedTitle/GlobeNewswire",
+          "https://www.globenewswire.com/RssFeed/industry/9576-Semiconductors/feedTitle/GlobeNewswire",
+          "https://www.prnewswire.com/rss/technology-latest-news/technology-latest-news-list.rss",
+          "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=8-K&count=100&output=atom"]
+         + [f"https://feeds.finance.yahoo.com/rss/2.0/headline?s={t}&region=US&lang=en-US" for t in WATCH]
+         + [f"https://www.reddit.com/r/{r}/new/.rss" for r in ["stocks", "wallstreetbets", "investing"]]
+         + ["https://news.google.com/rss/search?q=" + requests.utils.quote(q + " when:1d") + "&hl=en-US&gl=US&ceid=US:en" for q in GNEWS])
 
 
-# Big world events with no company named: posted as THEME so we can map who benefits
-THEMES = (r"encryption (broken|cracked)|break(s|ing)? (rsa|encryption)|post-quantum|quantum.?safe|quantum (breakthrough|advantage)"
-          r"|export (ban|control|restriction)|rare earth|tariff|sanction|chip ban"
-          r"|grid (emergency|failure)|blackout|power shortage|data center (moratorium|ban)"
-          r"|cyber ?attack|ransomware|data breach|outage"
-          r"|executive order|national security|pentagon|nato|invasion|missile|ceasefire|war\b"
-          r"|pandemic|outbreak|fda approv|breakthrough designation"
-          r"|nuclear (approval|license|deal)|uranium|fusion"
-          r"|bitcoin (crash|surge)|stablecoin|crypto (bill|ban)"
-          r"|ai (breakthrough|model release)|agi\b")
-LISTED = re.compile(r"\((?:nasdaq|nyse|nyse american|amex|otcqb|otcqx|tsx|tsxv|cboe)\s*:\s*([a-z.]{1,6})\)", re.I)
-
-
-def score(title, summary):
-    text = f"{title} {summary}".lower()
-    raw = f"{title} {summary}"
-    AMBIG = {"BE", "MU", "ANT", "FLY", "SYM", "NET", "ON"}  # tickers that are also normal words
-    tickers = [t for t in WATCH if (t not in AMBIG and re.search(rf"\b{t.lower()}\b", text))
-               or re.search(rf"\${t}\b|\(\w*:?\s?{t}\)", raw)]
-    tickers += [t for name, t in NAMES.items() if re.search(rf"\b{re.escape(name)}\b", text) and t not in tickers]
-    giant = re.search(GIANTS, text)
+# ------------------------------------ classify one headline ------------------------------------
+def classify(title, summary="", src=""):
+    """Returns a dict describing the headline, or None for junk/irrelevant."""
     if re.search(JUNK, title.lower().strip()):
         return None
-    good, bad, soft = re.search(GOOD, text), re.search(BAD, text), re.search(SOFT, text)
-    rumor = re.search(RUMOR, text)
-    money = MONEY.search(f"{title} {summary}")
-    theme = re.search(THEMES, text)
-    other = [m.upper() for m in LISTED.findall(raw) if m.upper() not in tickers]   # any listed company in a release
-    if other and (money or good or rumor):
-        tickers += [f"{t}(new)" for t in other[:3]]
-    if not (tickers or giant):
-        if theme and (rumor or bad or good or money or True):
-            return dict(tickers=[], giant="", label="THEME", kind=f"theme: {theme.group(0)}", money=money.group(0) if money else "",
-                        pts=4 + 2 * bool(rumor))
+    raw, text = f"{title} {summary}", f"{title} {summary}".lower()
+    tick = [t for t in WATCH if (t not in AMBIG and re.search(rf"\b{t.lower()}\b", text)) or re.search(rf"\${t}\b|\(\w*:?\s?{t}\)", raw)]
+    tick += [t for n, t in NAMES.items() if re.search(rf"\b{re.escape(n)}\b", text) and t not in tick]
+    new = [m.upper() for m in LISTED.findall(raw) if m.upper() not in tick]
+    money, giant, theme = MONEY.search(raw), re.search(GIANTS, text), re.search(THEMES, text)
+    deal, risk, rumor, soft = (re.search(x, text) for x in (DEAL, RISK, RUMOR, SOFT))
+    srcl = f"{src} {title.rsplit(' - ', 1)[-1] if ' - ' in title else ''}".lower()
+    tier = 1 if re.search(TIER1, srcl) else 2 if re.search(TIER2, srcl) else 4 if "reddit" in srcl else 3
+    if new and (money or deal or rumor):
+        tick += [f"{t}(new)" for t in new[:2]]
+    if not (tick or giant or theme):
         return None
-    if not (good or bad or money or rumor or (soft and giant)):
+    if not (deal or risk or rumor or money or theme):
         return None
-    pts = 2 * bool(tickers) + 2 * bool(giant) + 2 * bool(money) + bool(good) + 2 * bool(rumor) - bool(soft)
-    label = "RUMOR" if rumor else ("BAD" if bad and not good else ("GOOD" if good else "WATCH"))
-    kind = "SENTIMENT (soft wording)" if soft else ("SIGNED $?" if money and good else "unclear")
-    return dict(tickers=tickers, giant=giant.group(0) if giant else "", label=label, kind=kind,
-                money=money.group(0) if money else "", pts=pts)
+    kind = "RUMOR" if rumor else "RISK" if risk and not deal else "DEAL" if deal or money else "THEME"
+    stage = 1 if (rumor and tier >= 3) else 2 if rumor else 3
+    return dict(title=title, tick=tick, kind=kind, stage=stage, tier=tier, money=money.group(0) if money else "",
+                soft=bool(soft), giant=giant.group(0) if giant else "", theme=theme.group(0) if theme else "")
 
 
-def post(item, s):
-    emoji = {"GOOD": "🟢", "BAD": "🔴", "WATCH": "🟡", "RUMOR": "🟠", "THEME": "🟣"}[s["label"]]
-    tick = " ".join(f"${t}" for t in s["tickers"]) or "(no watch ticker)"
-    msg = (f"{emoji} **{s['label']}** · {tick} · score {s['pts']}\n"
-           f"**{item['title'][:220]}**\n"
-           f"↳ {s['kind']}{' · ' + s['money'] if s['money'] else ''}{' · partner: ' + s['giant'] if s['giant'] else ''}\n"
-           f"↳ {item.get('link', '')}\n_Auto-filtered headline, unverified. Research only._")
-    requests.post(WEBHOOK, json={"content": msg[:1990], "username": "News Radar"}, timeout=15)
-    time.sleep(1.2)  # stay under Discord's rate limit
+def is_scoop(c, n_sources):
+    """Credible early story worth posting before the stock moves."""
+    credible = c["tier"] <= 2 or n_sources >= 3
+    if c["kind"] == "RUMOR":
+        return credible and bool(c["tick"] or c["giant"] or c["theme"])
+    if c["kind"] == "THEME":
+        return credible
+    if c["kind"] == "DEAL":
+        return c["tier"] == 1 and bool(c["money"]) and not c["soft"] and bool(c["tick"])
+    if c["kind"] == "RISK":
+        return c["tier"] <= 2 and any(t in HOLDINGS for t in c["tick"])
+    return False
 
 
-def finnhub_items():
-    key = os.environ.get("FINNHUB_KEY")
-    if not key:
-        return []
-    out = []
+def words(t):
+    return {w.rstrip("s") for w in re.findall(r"[a-z0-9$]{3,}", re.sub(r" - [^-]+$", "", t.lower())) if w not in STOP}
+
+
+def same_story(a, b, ka, kb):
+    shared = len(a & b)
+    return shared / max(1, min(len(a), len(b))) >= 0.5 or (ka == kb and shared >= 2)
+
+
+# ------------------------------------------ prices ------------------------------------------
+def movers():
+    """Watched tickers moving >= MOVE_PCT on >= VOL_MULT x normal volume pace (regular session)."""
     try:
-        for it in requests.get(f"https://finnhub.io/api/v1/news?category=general&token={key}", timeout=20).json()[:100]:
-            out.append({"title": it.get("headline", ""), "summary": it.get("summary", ""), "link": it.get("url", "")})
+        import yfinance as yf
+    except ImportError:
+        return {}
+    syms = [t for t in WATCH if "." not in t]
+    try:
+        d = yf.download(syms, period="1mo", interval="1d", group_by="ticker", progress=False, auto_adjust=False)
     except Exception as e:
-        print("finnhub error", e)
+        print("price error", e); return {}
+    now = dt.datetime.now(dt.timezone(dt.timedelta(hours=-5)))           # ET (ignores DST; fine for a pace estimate)
+    mins = min(390, max(1, (now.hour * 60 + now.minute) - 570))         # minutes since 9:30
+    out = {}
+    for t in syms:
+        try:
+            df = d[t].dropna()
+            if len(df) < 10 or df.index[-1].date() != now.date():
+                continue                                                 # no bar for today yet (pre-market / closed)
+            prev, last, vol = df.Close.iloc[-2], df.Close.iloc[-1], df.Volume.iloc[-1]
+            pct, pace = 100 * (last / prev - 1), vol / (df.Volume.iloc[-21:-1].mean() * mins / 390)
+            if abs(pct) >= MOVE_PCT and pace >= VOL_MULT:
+                out[t] = (round(pct, 1), round(float(last), 2), round(pace, 1))
+        except Exception:
+            continue
     return out
 
 
+# ------------------------------------------- output -------------------------------------------
+def send(text):
+    if WEBHOOK:
+        requests.post(WEBHOOK, json={"content": text[:1990], "username": "News Radar",
+                                     "allowed_mentions": {"users": [PING_USER_ID] if PING_USER_ID else []}}, timeout=15)
+        time.sleep(1.2)
+    else:
+        print(text, "\n---")
+
+
+def ping(ticks):
+    return f"<@{PING_USER_ID}> " if PING_USER_ID and any(t in HOLDINGS for t in ticks) else ""
+
+
 def main():
-    seen = load_seen()
-    new_seen = set(seen)
-    hits, queue, titles = 0, [], set()
-    extra = finnhub_items()
-    for url in FEEDS + (["FINNHUB"] if extra else []):
+    st = {"seen": [], "posted": [], "movers": {}, "day": "", "count": 0}
+    try:
+        st.update(json.load(open(STATE_FILE)))
+    except Exception:
+        pass
+    first_run = not st["seen"]
+    seen, today, now = set(st["seen"]), dt.date.today().isoformat(), time.time()
+    if st["day"] != today:
+        st.update(day=today, count=0, movers={})
+    st["posted"] = [p for p in st["posted"] if now - p["t"] < 24 * 3600]
+
+    # 1) collect + classify + group into stories
+    stories = []                                   # [classification, words, key, n_sources, link]
+    for url in FEEDS:
         try:
-            headers = {"User-Agent": SEC_UA} if "sec.gov" in url else {"User-Agent": "Mozilla/5.0 news-radar"}
-            if url == "FINNHUB":
-                feed = feedparser.FeedParserDict(entries=extra)
-            else:
-                feed = feedparser.parse(requests.get(url, headers=headers, timeout=20).content)
+            hdr = {"User-Agent": SEC_UA if "sec.gov" in url else "Mozilla/5.0 news-radar"}
+            feed = feedparser.parse(requests.get(url, headers=hdr, timeout=20).content)
         except Exception as e:
-            print("feed error", url, e)
-            continue
+            print("feed error", url, e); continue
         for e in feed.entries[:60]:
             key = hashlib.sha1((e.get("link") or e.get("title", "")).encode()).hexdigest()
             if key in seen:
                 continue
-            new_seen.add(key)
-            norm = re.sub(r"[^a-z0-9 ]", "", re.sub(r" - [^-]+$", "", e.get("title", "").lower()))[:80]
-            tkey = hashlib.sha1(norm.encode()).hexdigest()
-            if norm in titles or tkey in seen:          # same story from another feed/link
+            seen.add(key)
+            c = classify(e.get("title", ""), re.sub("<[^>]+>", " ", e.get("summary", "")), url)
+            if not c:
                 continue
-            titles.add(norm); new_seen.add(tkey)
-            s = score(e.get("title", ""), re.sub("<[^>]+>", " ", e.get("summary", "")))
-            if s and s["pts"] >= 4 and seen:   # first run only builds the seen list
-                queue.append((s["pts"] + (3 if s["label"] == "RUMOR" else 0), e, s))
-    queue.sort(key=lambda x: -x[0])
-    for _, e, s in queue[:MAX_POSTS]:
-        post(e, s); hits += 1
-    if len(queue) > MAX_POSTS:
-        rest = ", ".join(sorted({t for _, _, s in queue[MAX_POSTS:] for t in s["tickers"]}))[:900]
-        requests.post(WEBHOOK, json={"content": f"➕ {len(queue)-MAX_POSTS} more lower-score headlines skipped ({rest})", "username": "News Radar"}, timeout=15)
-    json.dump(sorted(new_seen)[-5000:], open(SEEN_FILE, "w"))
-    print("posted", hits)
+            w, k = words(c["title"]), (c["tick"][0] if c["tick"] else c["theme"] or c["giant"], c["kind"])
+            for s in stories:
+                if same_story(w, s[1], k, s[2]):
+                    s[3] += 1; s[1] |= w
+                    if c["tier"] < s[0]["tier"]:
+                        s[0], s[4] = c, e.get("link", "")      # keep the most credible version
+                    break
+            else:
+                stories.append([c, w, k, 1, e.get("link", "")])
+
+    # 2) archive everything (for looking back)
+    new_file = not os.path.exists(ARCHIVE)
+    with open(ARCHIVE, "a", newline="") as f:
+        wr = csv.writer(f)
+        if new_file:
+            wr.writerow(["time_utc", "tickers", "kind", "stage", "tier", "sources", "title", "link"])
+        for c, w, k, n, link in stories:
+            wr.writerow([dt.datetime.utcnow().isoformat(timespec="minutes"), " ".join(c["tick"]), c["kind"], c["stage"], c["tier"], n, c["title"], link])
+
+    if first_run:                                  # first run only builds memory
+        st["seen"] = sorted(seen)[-8000:]; json.dump(st, open(STATE_FILE, "w")); print("memory built"); return
+
+    def already(w, k):
+        return any(same_story(w, set(p["w"]), k, tuple(p["k"])) for p in st["posted"])
+
+    alerts = []
+    # 3) MOVER alerts: price first, then attach the headline that explains it.
+    #    3+ names moving the same way at once = one GROUP MOVE post (the Nov 27 PQC pattern), not 10 posts.
+    def why(t):
+        for s in stories:
+            if t in s[0]["tick"]:
+                return s[0]["title"]
+        for p in st["posted"]:
+            if t in p.get("tick", []):
+                return p["title"]
+        return "no headline found yet (check for rumors)"
+    mv = {t: v for t, v in movers().items() if st["movers"].get(t) != ("up" if v[0] > 0 else "down")}
+    for side, arrow in (("up", "▲"), ("down", "▼")):
+        group = sorted([(t, v) for t, v in mv.items() if (v[0] > 0) == (side == "up")], key=lambda x: -abs(x[1][0]))
+        if len(group) >= 3:
+            names = ", ".join(f"${t} {arrow}{abs(v[0])}%" for t, v in group[:8])
+            alerts.append((30, f"{ping([t for t, _ in group])}🔥 **GROUP MOVE {arrow}** · {len(group)} watched names together: {names}\n"
+                               f"↳ Why (top headline): {why(group[0][0])[:200]}\n↳ Often a theme rotation or a story still building: check for rumors",
+                           None, [t for t, _ in group], side))
+        else:
+            for t, (pct, px, pace) in group:
+                alerts.append((10 + abs(pct), f"{ping([t])}{'📈' if pct > 0 else '📉'} **MOVER · ${t} {arrow}{abs(pct)}%** · ${px} · volume {pace}x normal\n↳ Why: {why(t)[:200]}",
+                               None, [t], side))
+
+    # 4) SCOOP alerts: credible early stories, posted before the stock moves
+    for c, w, k, n, link in stories:
+        if is_scoop(c, n) and not already(w, k):
+            tag = {1: "STAGE 1 · rumor", 2: "STAGE 2 · credible leak", 3: "STAGE 3 · official"}[c["stage"]]
+            emoji = {"RUMOR": "🟠", "THEME": "🟣", "DEAL": "🟢", "RISK": "🔴"}[c["kind"]]
+            tick = " ".join(f"${t}" for t in c["tick"]) or (c["theme"] or c["giant"])
+            extra = " · ".join(x for x in [c["money"], f"{n} sources" if n > 1 else "", "soft wording" if c["soft"] else ""] if x)
+            alerts.append((5 + n + (3 - c["tier"]) + (3 if c["kind"] == "RUMOR" else 0),
+                           f"{ping(c['tick'])}{emoji} **{c['kind']} · {tick}** · {tag}{' · ' + extra if extra else ''}\n**{c['title'][:220]}**\n↳ {link}",
+                           (w, k, c["tick"], c["title"]), None, None))
+
+    # 5) post within budgets
+    alerts.sort(key=lambda a: -a[0])
+    room = min(MAX_ALERTS_PER_RUN, MAX_ALERTS_PER_DAY - st["count"])
+    for _, text, story, t, side in alerts[:max(0, room)]:
+        send(text + "\n_Unverified auto-alert. Research only._")
+        st["count"] += 1
+        for tk in (t or []):
+            st["movers"][tk] = side
+        if story:
+            w, k, tick, title = story
+            st["posted"].append({"t": now, "w": sorted(w), "k": list(k), "tick": tick, "title": title})
+    st["seen"] = sorted(seen)[-8000:]
+    json.dump(st, open(STATE_FILE, "w"))
+    print(f"stories {len(stories)} alerts {len(alerts)} posted {min(len(alerts), max(0, room))}")
 
 
 if __name__ == "__main__":
