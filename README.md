@@ -1,12 +1,27 @@
-# News Radar (free)
-Reads free news feeds every ~10 min, keeps headlines about your tickers or big AI partners
-(Nvidia, SpaceX, OpenAI...), scores them GOOD / BAD / WATCH and posts to a Discord channel.
+# News Radar v8 (price-first, swing-trader style)
 
-Setup:
-1. Put news_radar.py and .github/workflows/news-radar.yml in a GitHub repo (public repo = unlimited free Actions minutes; private = 2,000 min/month, ~enough for every 15 min).
-2. In Discord: channel settings > Integrations > Webhooks > New Webhook > copy URL.
-3. In GitHub: Settings > Secrets and variables > Actions > New secret:
-   - DISCORD_WEBHOOK = the webhook URL (treat it like a password)
-   - SEC_UA = "your-name your-email" (SEC requires a contact in the User-Agent)
-4. Actions tab > news-radar > Run workflow. The first run only builds the "seen" list (posts nothing); later runs post new hits.
-Edit WATCH, NAMES, GIANTS and FEEDS in news_radar.py to change what it watches.
+Goal: catch stories at stage 1-3 (rumor -> credible leak -> official) early enough for a swing/long-term entry.
+Quiet by default. The bot FINDS; Claude's scheduled runs JUDGE.
+
+## What it posts (only two kinds)
+- MOVER: a watched stock moves >=5% on >=2x normal volume pace -> the move + the headline behind it.
+- SCOOP: credible early story before the stock moves: Reuters/Bloomberg/CNBC "sources say", an SEC/company
+  release with a $ amount, a big world theme, or a dilution/risk story on a holding.
+Everything else goes to headlines.csv (archive; open it on GitHub to look back).
+Limits: 4 alerts per run, 12 per day. The same story is grouped ("5 sources") and never reposted within 24h.
+
+## Settings (top of news_radar.py)
+MOVE_PCT, VOL_MULT, MAX_ALERTS_PER_RUN, MAX_ALERTS_PER_DAY, HOLDINGS, BASKET, keyword lists. Change these, not the code.
+
+## Phone pings (optional)
+GitHub secret PING_USER_ID = your Discord user ID (Settings > Advanced > Developer Mode > right-click your name > Copy User ID).
+The bot @mentions you only when an alert touches HOLDINGS.
+
+## Rules for changes
+1. Edit SETTINGS only.
+2. test_radar.py runs before every scan; if a change breaks a known case, the run stops and nothing posts.
+3. Review once a week (what posted vs what moved), then tune once.
+
+## Files
+news_radar.py, test_radar.py, .github/workflows/news-radar.yml.
+Old seen.json / recent.json can be deleted; memory now lives in state.json (first run rebuilds it and posts nothing).
