@@ -20,12 +20,12 @@ NAMES = {"nvidia": "NVDA", "alphabet": "GOOG", "google": "GOOG", "meta platforms
          "firefly": "FLY", "oklo": "OKLO", "symbotic": "SYM", "centrus": "LEU", "fermi": "FRMI",
          "bloom energy": "BE", "fuelcell energy": "FCEL", "intuitive surgical": "ISRG", "stryker": "SYK",
          "autodesk": "ADSK", "s&p global": "SPGI", "broadcom": "AVGO", "tsmc": "TSM", "micron": "MU",
-         "nebius": "NBIS", "coreweave": "CRWV", "sivers": "SIVE.ST", "tesla": "TSLA", "spacex": "SPCX", "intel": "INTC"}
+         "nebius": "NBIS", "coreweave": "CRWV", "sivers": "SIVE.ST", "tesla": "TSLA", "spacex": "SPCX", "intel": "INTC", "crowdstrike": "CRWD", "zscaler": "ZS", "palo alto networks": "PANW", "cloudflare": "NET", "fortinet": "FTNT", "okta": "OKTA", "sealsq": "LAES", "arqit": "ARQQ", "ionq": "IONQ", "rigetti": "RGTI", "d-wave": "QBTS", "booz allen": "BAH", "leidos": "LDOS", "astera labs": "ALAB", "credo": "CRDO", "vertiv": "VRT", "ge vernova": "GEV", "constellation energy": "CEG", "vistra": "VST", "nuscale": "SMR", "rocket lab": "RKLB", "mongodb": "MDB", "oracle": "ORCL", "microsoft": "MSFT", "amazon": "AMZN"}
 # Big partners whose names make a small company's headline important
 GIANTS = r"nvidia|openai|anthropic|spacex|xai|microsoft|google|alphabet|amazon|aws|meta|oracle|apple|tesla|broadcom|department of (defense|energy|war)|nasa|space force"
-GOOD = r"agreement|contract|order|award|partnership|collaborat|selected|supply|purchase|raises? (guidance|outlook)|record|approval|added to (the )?(s&p|nasdaq)"
+GOOD = r"agreement|acqui|takeover|merger|buyout|contract|order|award|partnership|collaborat|selected|supply|purchase|raises? (guidance|outlook)|record|approval|added to (the )?(s&p|nasdaq)"
 BAD = r"offering|at-the-market|dilut|going concern|guidance cut|lowers? (guidance|outlook)|delay|recall|investigation|subpoena|downgrade|terminat"
-RUMOR = r"sources say|sources said|people familiar|according to (people|sources)|reportedly|\btalks\b|report of|\bnears?\b|nearing|- report\b|bloomberg reports|reuters reports|exclusive|rumou?r|leak|considering|exploring a sale|weighs"
+RUMOR = r"sources say|sources said|people familiar|according to (people|sources)|reportedly|\btalks\b|report of|\bnears?\b|nearing|- report\b|bloomberg reports|reuters reports|exclusive|rumou?r|\bleak(s|ed)?\b|considering|exploring a sale|weighs"
 JUNK = r"motley|zacks|should you|here's what i think|is it a buy|stocks? to buy|smart money|reasons to|what a repeat|could make you|millionaire|pelosi|would be worth|betting big|this \$|\?$"
 MAX_POSTS = 12   # per run; best scores first, the rest go in one summary line
 SOFT = r"memorandum of understanding|\bmou\b|letter of intent|\bloi\b|collaborat|explore|pilot|permit"
