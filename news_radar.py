@@ -20,12 +20,15 @@ PING_USER_ID = os.environ.get("PING_USER_ID", "")   # your Discord user id (opti
 HOLDINGS = "NVDA GOOG META TTWO DRAM AXTI IREN".split()     # pings when these move or have a scoop
 BASKET = ("MRVL LITE COHR CBRS ANT ASTS FLY OKLO SYM LEU FRMI BE FCEL TSLA SPCX INTC ISRG SYK ADSK SPGI AVGO TSM MU AMD "
           "NBIS CRWV LAES ARQQ BTQ QUBT IONQ RGTI QBTS PANW ZS CRWD NET FTNT OKTA BAH LDOS ALAB CRDO AAOI VRT GEV CEG "
-          "VST SMR RKLB MDB DELL ORCL MSFT AMZN").split()
+          "VST SMR RKLB MDB DELL ORCL MSFT AMZN "
+          # Dec 8 themes: health, obesity, cannabis, psychedelics, gene editing, eVTOL, robotaxi, batteries, crypto policy, China, metals
+          "MOD MRNA BNTX NVAX QDEL SIGA EBS VKTX TLRY CGC MSOS CMPS MNMD CRSP NTLA BEAM JOBY ACHR PONY MBLY "
+          "QS SLDP EOSE FLNC COIN CRCL HOOD MSTR BABA PDD NIO CDE PAAS ALB SQM").split()
 WATCH = HOLDINGS + BASKET
 NAMES = {"nvidia": "NVDA", "alphabet": "GOOG", "google": "GOOG", "meta platforms": "META", "take-two": "TTWO",
          "axt inc": "AXTI", "iren": "IREN", "marvell": "MRVL", "lumentum": "LITE", "coherent": "COHR", "cerebras": "CBRS",
          "anthropic": "ANT", "ast spacemobile": "ASTS", "firefly": "FLY", "oklo": "OKLO", "symbotic": "SYM", "centrus": "LEU",
-         "fermi": "FRMI", "bloom energy": "BE", "fuelcell": "FCEL", "tesla": "TSLA", "spacex": "SPCX", "intel": "INTC",
+         "fermi": "FRMI", "modexus": "MOD", "moderna": "MRNA", "biontech": "BNTX", "novavax": "NVAX", "viking therapeutics": "VKTX", "joby": "JOBY", "archer aviation": "ACHR", "quantumscape": "QS", "coinbase": "COIN", "circle internet": "CRCL", "robinhood": "HOOD", "alibaba": "BABA", "bloom energy": "BE", "fuelcell": "FCEL", "tesla": "TSLA", "spacex": "SPCX", "intel": "INTC",
          "intuitive surgical": "ISRG", "stryker": "SYK", "autodesk": "ADSK", "s&p global": "SPGI", "broadcom": "AVGO",
          "tsmc": "TSM", "micron": "MU", "nebius": "NBIS", "coreweave": "CRWV", "sealsq": "LAES", "arqit": "ARQQ",
          "ionq": "IONQ", "rigetti": "RGTI", "d-wave": "QBTS", "palo alto networks": "PANW", "zscaler": "ZS",
@@ -35,16 +38,19 @@ NAMES = {"nvidia": "NVDA", "alphabet": "GOOG", "google": "GOOG", "meta platforms
          "mongodb": "MDB", "dell": "DELL", "oracle": "ORCL", "microsoft": "MSFT", "amazon": "AMZN", "sivers": "SIVE.ST"}
 AMBIG = {"BE", "MU", "ANT", "FLY", "SYM", "NET", "ON", "DELL"}   # tickers that are normal words: need $BE / (NYSE: BE) / name
 
-GIANTS = r"nvidia|openai|anthropic|spacex|xai|microsoft|google|alphabet|amazon|aws|meta|oracle|apple|tesla|broadcom|pentagon|department of (defense|energy|war)|nasa|space force"
+GIANTS = r"nvidia|openai|anthropic|spacex|xai|microsoft|google|alphabet|amazon|aws|meta|oracle|apple|tesla|broadcom|pentagon|department of (defense|energy|war)|nasa|space force|\barmy\b|\bnavy\b|air force|darpa|hyperscaler"
 DEAL = r"agreement|collaborat|partner|acqui|takeover|merger|buyout|contract|order|award|partnership|selected|supply deal|purchase|raises? (guidance|outlook)|approval|added to (the )?(s&p|nasdaq)|join(s)? the (s&p|nasdaq)"
 RISK = r"offering|at-the-market|dilut|going concern|guidance cut|lowers? (guidance|outlook)|delay|recall|investigation|subpoena|terminat|bankrupt|ban\b"
 RUMOR = r"sources say|sources said|people familiar|according to (people|sources)|reportedly|\btalks\b|\bnears\b|nearing|is said to|exclusive[-:]|rumou?r|\bleak(s|ed)?\b|exploring a sale|weighs"
 SOFT = r"memorandum of understanding|\bmou\b|letter of intent|\bloi\b|collaborat|explore|pilot|permit"
 THEMES = (r"encryption (broken|cracked)|break(s|ing)? (rsa|encryption)|post-quantum|quantum.?safe|export (ban|control)|chip ban|rare earth"
           r"|grid emergency|data center (moratorium|ban)|executive order|cyber ?attack|fda approv|breakthrough designation"
-          r"|nuclear (license|approval)|nsa advisory|cisa")
+          r"|nuclear (license|approval)|nsa advisory|cisa"
+          # Dec 8: health/pandemic, policy, macro catalysts
+          r"|new (covid )?variant|variant of concern|outbreak|pandemic|public health emergency|who (alert|declares|warns)"
+          r"|rescheduling|stablecoin|crypto (bill|law)|stimulus|ceasefire|peace (deal|talks)|faa certif|robotaxi|solid.state|takeover talks")
 JUNK = (r"motley|zacks|should you|here's what i think|is it a buy|stocks? to buy|smart money|reasons to|could make you|millionaire"
-        r"|pelosi|would be worth|betting big|this \$|wall street pro|top pick|\d+% (gains|upside)|price prediction|\?$")
+        r"|pelosi|would be worth|betting big|this \$|wall street pro|top pick|\d+% (gains|upside)|price prediction|class action|deadline alert|investors (with|who)|law firm|hagens berman|securities fraud|shareholder alert|\?$")
 TIER1 = r"sec\.gov|globenewswire|prnewswire|businesswire|nvidianews|\.gov"
 TIER2 = r"reuters|bloomberg|wall street journal|wsj|cnbc|financial times|\bft\b|the information|associated press|barron"
 MONEY = re.compile(r"\$\s?(\d+(?:\.\d+)?)\s?(billion|million|bn|mn|b|m)\b", re.I)
@@ -84,7 +90,7 @@ def classify(title, summary="", src=""):
     deal, risk, rumor, soft = (re.search(x, text) for x in (DEAL, RISK, RUMOR, SOFT))
     srcl = f"{src} {title.rsplit(' - ', 1)[-1] if ' - ' in title else ''}".lower()
     tier = 1 if re.search(TIER1, srcl) else 2 if re.search(TIER2, srcl) else 4 if "reddit" in srcl else 3
-    if new and (money or deal or rumor):
+    if new and (deal or rumor) and not risk and (giant or theme):   # unknown company: only when tied to a big partner or a watched theme
         tick += [f"{t}(new)" for t in new[:2]]
     if not (tick or giant or theme):
         return None
@@ -169,7 +175,7 @@ def main():
     except Exception:
         pass
     first_run = not st["seen"]
-    seen, today, now = set(st["seen"]), dt.date.today().isoformat(), time.time()
+    seen, today, now = set(st["seen"]), (dt.datetime.utcnow() - dt.timedelta(hours=5)).date().isoformat(), time.time()
     if st["day"] != today:
         st.update(day=today, count=0, movers={})
     st["posted"] = [p for p in st["posted"] if now - p["t"] < 24 * 3600]
