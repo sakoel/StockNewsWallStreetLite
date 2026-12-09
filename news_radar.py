@@ -14,7 +14,10 @@ import feedparser, requests
 MOVE_PCT = 5.0            # mover alert: |% vs prior close| at least this...
 VOL_MULT = 2.0            # ...and today's volume pace at least this x the 20-day average
 MAX_ALERTS_PER_RUN = 4
-MAX_ALERTS_PER_DAY = 12
+MAX_ALERTS_PER_DAY = 12   # market-hours budget (8:00-16:30 ET weekdays)
+MAX_OVERNIGHT = 4         # nights/weekends: only the best few, so the day budget is never eaten before the open
+PRIORITY_SCORE = 20       # holdings, GROUP MOVES, credible (stage 2) rumors: always post, even if the budget is used
+HARD_CAP_PER_DAY = 25     # absolute ceiling, so priority alerts can never spam
 PING_USER_ID = os.environ.get("PING_USER_ID", "")   # your Discord user id (optional) -> @mention on top alerts
 
 HOLDINGS = "NVDA GOOG META TTWO DRAM AXTI IREN".split()     # pings when these move or have a scoop
@@ -36,7 +39,7 @@ NAMES = {"nvidia": "NVDA", "alphabet": "GOOG", "google": "GOOG", "meta platforms
          "leidos": "LDOS", "astera labs": "ALAB", "credo": "CRDO", "applied optoelectronics": "AAOI", "vertiv": "VRT",
          "ge vernova": "GEV", "constellation energy": "CEG", "vistra": "VST", "nuscale": "SMR", "rocket lab": "RKLB",
          "mongodb": "MDB", "dell": "DELL", "oracle": "ORCL", "microsoft": "MSFT", "amazon": "AMZN", "sivers": "SIVE.ST"}
-AMBIG = {"BE", "MU", "ANT", "FLY", "SYM", "NET", "ON", "DELL"}   # tickers that are normal words: need $BE / (NYSE: BE) / name
+AMBIG = {"BE", "MU", "ANT", "FLY", "SYM", "NET", "ON", "DELL", "HOOD", "MOD"}   # tickers that are normal words: need $BE / (NYSE: BE) / name
 
 GIANTS = r"nvidia|openai|anthropic|spacex|xai|microsoft|google|alphabet|amazon|aws|meta|oracle|apple|tesla|broadcom|pentagon|department of (defense|energy|war)|nasa|space force|\barmy\b|\bnavy\b|air force|darpa|hyperscaler"
 DEAL = r"agreement|collaborat|partner|acqui|takeover|merger|buyout|contract|order|award|partnership|selected|supply deal|purchase|raises? (guidance|outlook)|approval|added to (the )?(s&p|nasdaq)|join(s)? the (s&p|nasdaq)"
@@ -97,6 +100,8 @@ def classify(title, summary="", src=""):
     if not (deal or risk or rumor or money or theme):
         return None
     kind = "RUMOR" if rumor else "RISK" if risk and not deal else "DEAL" if deal or money else "THEME"
+    if rumor and tier >= 3 and re.search(r"bloomberg|reuters|wsj|wall street journal|cnbc|financial times|the information|semafor", text):
+        tier = 2                                    # aggregator headline that cites a tier-1 outlet ("report that...", "Bloomberg says")
     stage = 1 if (rumor and tier >= 3) else 2 if rumor else 3
     return dict(title=title, tick=tick, kind=kind, stage=stage, tier=tier, money=money.group(0) if money else "",
                 soft=bool(soft), giant=giant.group(0) if giant else "", theme=theme.group(0) if theme else "")
@@ -177,7 +182,8 @@ def main():
     first_run = not st["seen"]
     seen, today, now = set(st["seen"]), (dt.datetime.utcnow() - dt.timedelta(hours=5)).date().isoformat(), time.time()
     if st["day"] != today:
-        st.update(day=today, count=0, movers={})
+        st.update(day=today, count=0, night=0, movers={})
+    st.setdefault("night", 0)
     st["posted"] = [p for p in st["posted"] if now - p["t"] < 24 * 3600]
 
     # 1) collect + classify + group into stories
@@ -233,9 +239,9 @@ def main():
     # 3) MOVER alerts: price first, then attach the headline that explains it.
     #    3+ names moving the same way at once = one GROUP MOVE post (the Nov 27 PQC pattern), not 10 posts.
     def why(t):
-        for s in stories:
-            if t in s[0]["tick"]:
-                return s[0]["title"]
+        hits = [s for s in stories if t in s[0]["tick"]]
+        for s in sorted(hits, key=lambda s: s[0]["kind"] not in ("RUMOR", "DEAL")):
+            return s[0]["title"]
         for p in st["posted"]:
             if t in p.get("tick", []):
                 return p["title"]
@@ -252,7 +258,7 @@ def main():
                            None, [t for t, _ in group], side))
         else:
             for t, (pct, px, pace) in group:
-                alerts.append((10 + abs(pct), f"{ping([t])}{'📈' if pct > 0 else '📉'} **MOVER · ${t} {arrow}{abs(pct)}%** · ${px} · volume {pace}x normal\n↳ Why: {why(t)[:200]}",
+                alerts.append((10 + abs(pct) + (10 if t in HOLDINGS else 0), f"{ping([t])}{'📈' if pct > 0 else '📉'} **MOVER · ${t} {arrow}{abs(pct)}%** · ${px} · volume {pace}x normal\n↳ Why: {why(t)[:200]}",
                                None, [t], side))
 
     # 4) SCOOP alerts: credible early stories, posted before the stock moves
@@ -262,16 +268,29 @@ def main():
             emoji = {"RUMOR": "🟠", "THEME": "🟣", "DEAL": "🟢", "RISK": "🔴"}[c["kind"]]
             tick = " ".join(f"${t}" for t in c["tick"]) or (c["theme"] or c["giant"])
             extra = " · ".join(x for x in [c["money"], f"{n} sources" if n > 1 else "", "soft wording" if c["soft"] else ""] if x)
-            alerts.append((5 + n + (3 - c["tier"]) + (3 if c["kind"] == "RUMOR" else 0),
+            alerts.append((5 + n + (3 - c["tier"]) + (3 if c["kind"] == "RUMOR" else 0)
+                           + (15 if c["kind"] == "RUMOR" and c["stage"] == 2 else 0)
+                           + (15 if any(t in HOLDINGS for t in c["tick"]) else 0),
                            f"{ping(c['tick'])}{emoji} **{c['kind']} · {tick}** · {tag}{' · ' + extra if extra else ''}\n**{c['title'][:220]}**\n↳ {link}",
                            (w, k, c["tick"], c["title"]), None, None))
 
     # 5) post within budgets
     alerts.sort(key=lambda a: -a[0])
-    room = min(MAX_ALERTS_PER_RUN, MAX_ALERTS_PER_DAY - st["count"])
-    for _, text, story, t, side in alerts[:max(0, room)]:
+    et = dt.datetime.utcnow() - dt.timedelta(hours=5)
+    market = et.weekday() < 5 and (8, 0) <= (et.hour, et.minute) <= (16, 30)
+    chosen = []
+    for a in alerts:
+        if len(chosen) >= MAX_ALERTS_PER_RUN or st["count"] >= HARD_CAP_PER_DAY:
+            break
+        priority = a[0] >= PRIORITY_SCORE
+        if priority or (market and st["count"] - st["night"] < MAX_ALERTS_PER_DAY) or (not market and st["night"] < MAX_OVERNIGHT):
+            chosen.append(a)
+            st["count"] += 1
+            if not market:
+                st["night"] += 1
+    room = len(chosen)
+    for _, text, story, t, side in chosen:
         send(text + "\n_Unverified auto-alert. Research only._")
-        st["count"] += 1
         for tk in (t or []):
             st["movers"][tk] = side
         if story:
