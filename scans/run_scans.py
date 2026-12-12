@@ -1,0 +1,38 @@
+# AUTO SCANS (Sako, Dec 12): runs the deterministic scans and posts results to Discord, so Claude's runs only read them.
+# Modes: midday (ignition + bottom checklist) · preclose (overreaction + ignition + bottom) · close (levels + bottom; Fri adds base watch)
+import subprocess, sys, os, json, datetime as dt, requests
+H = os.path.dirname(os.path.abspath(__file__))
+HOOK = os.environ.get('SCANS_WEBHOOK', ''); PING = os.environ.get('PING_USER_ID', '')
+mode = sys.argv[1] if len(sys.argv) > 1 else 'close'
+et = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) - dt.timedelta(hours=5)
+plan = {'midday': ['ignition.py', 'bottom.py'], 'preclose': ['od2.py', 'ignition.py', 'bottom.py'],
+        'close': ['levels.py', 'bottom.py'] + (['basewatch.py'] if et.weekday() == 4 else [])}[mode]
+parts, alerts = [], []
+for s in plan:
+    try:
+        r = subprocess.run([sys.executable, '-I', os.path.join(H, s)], capture_output=True, text=True, timeout=280, cwd=H)
+        txt = '\n'.join(l for l in (r.stdout or r.stderr).splitlines() if 'crumb' not in l.lower() and 'delisted' not in l.lower()
+                        and 'Failed download' not in l and not l.startswith('[')).strip()
+    except Exception as e:
+        txt = f'{s} failed: {e}'
+    if s == 'ignition.py':   # keep it short: header + groups with 2+ names
+        keep = [l for l in txt.splitlines() if l.startswith('candidates') or 'IGNITION' in l or 'pair' in l]
+        txt = '🔥 IGNITION SCAN\n' + ('\n'.join(keep) or 'no theme groups')
+    if s == 'od2.py':
+        txt = '🩸 OVERREACTION SCREEN\n' + txt
+    for l in txt.splitlines():
+        if l.startswith('!!') or 'IGNITION' in l and '🔥 IGNITION SCAN' not in l or ('BOTTOM CHECKLIST: ' in l and ('FLUSH' in l or 'BOTTOM FORMING' in l)):
+            alerts.append(l)
+    parts.append(txt)
+head = f"🤖 **AUTO SCAN · {mode.upper()} · {et:%a %b %d %H:%M} ET**" + (f"\n<@{PING}> ⚠️ " + ' | '.join(a.strip('! ')[:90] for a in alerts[:4]) if alerts and PING else (f"\n⚠️ " + ' | '.join(a.strip('! ')[:90] for a in alerts[:4]) if alerts else ''))
+body = head + '\n```\n' + '\n\n'.join(parts) + '\n```'
+print(body)
+if HOOK:
+    chunks, cur = [], ''
+    for line in body.split('\n'):
+        if len(cur) + len(line) > 1850:
+            chunks.append(cur + ('\n```' if cur.count('```') % 2 else '')); cur = '```\n' if cur.count('```') % 2 else ''
+        cur += line + '\n'
+    chunks.append(cur)
+    for ch in chunks:
+        requests.post(HOOK, json={'content': ch[:2000], 'allowed_mentions': {'users': [PING] if PING else []}}, timeout=20)
