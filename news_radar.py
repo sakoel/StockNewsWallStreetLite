@@ -19,6 +19,11 @@ MAX_OVERNIGHT = 4         # nights/weekends: only the best few, so the day budge
 PRIORITY_SCORE = 20       # holdings, GROUP MOVES, credible (stage 2) rumors: always post, even if the budget is used
 HARD_CAP_PER_DAY = 25     # absolute ceiling, so priority alerts can never spam
 PING_USER_ID = os.environ.get("PING_USER_ID", "")   # your Discord user id (optional) -> @mention on top alerts
+# Dec 12: MARKET-WIDE movers (names NOT in the watch list), from Yahoo's gainers / losers / most-active screens
+MARKET_MOVE_PCT = 7.0     # outside names: |% vs prior close| at least this...
+MARKET_MIN_CAP = 2e9      # ...market cap at least $2B (skips pump-and-dump microcaps)...
+MARKET_VOL_MULT = 2.0     # ...and volume pace at least this x the 3-month average
+MAX_MARKET_MOVERS = 3     # at most this many outside names per run (biggest moves first)
 
 HOLDINGS = "NVDA GOOG META TTWO DRAM AXTI IREN".split()     # pings when these move or have a scoop
 BASKET = ("MRVL LITE COHR CBRS ANT ASTS FLY OKLO SYM LEU FRMI BE FCEL TSLA SPCX INTC ISRG SYK ADSK SPGI AVGO TSM MU AMD "
@@ -74,6 +79,9 @@ FEEDS = (["https://nvidianews.nvidia.com/releases.xml",
           "https://www.globenewswire.com/RssFeed/subjectcode/27-Mergers%20And%20Acquisitions/feedTitle/GlobeNewswire",
           "https://www.globenewswire.com/RssFeed/industry/9576-Semiconductors/feedTitle/GlobeNewswire",
           "https://www.prnewswire.com/rss/technology-latest-news/technology-latest-news-list.rss",
+          # Dec 12: wider wire coverage (if a URL stops working the run just logs "feed error" and carries on)
+          "https://feed.businesswire.com/rss/home/?rss=G1QFDERJXkJeEFtRWA==",
+          "https://www.globenewswire.com/RssFeed/orgclass/1/feedTitle/GlobeNewswire%20-%20News%20about%20Public%20Companies",
           "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=8-K&count=100&output=atom"]
          + [f"https://feeds.finance.yahoo.com/rss/2.0/headline?s={t}&region=US&lang=en-US" for t in WATCH]
          + [f"https://www.reddit.com/r/{r}/new/.rss" for r in ["stocks", "wallstreetbets", "investing"]]
@@ -157,6 +165,54 @@ def movers():
         except Exception:
             continue
     return out
+
+
+def market_movers():
+    """Dec 12: stocks OUTSIDE the watch list moving >= MARKET_MOVE_PCT on unusual volume, market hours only."""
+    now = dt.datetime.now(dt.timezone(dt.timedelta(hours=-5)))
+    mins = (now.hour * 60 + now.minute) - 570
+    if now.weekday() >= 5 or not 15 <= mins <= 400:      # 9:45-16:10 ET: skip the noisy open and stale after-hours data
+        return {}
+    try:
+        import yfinance as yf
+    except ImportError:
+        return {}
+    seen = {}
+    for q in ("day_gainers", "day_losers", "most_actives"):
+        try:
+            for x in yf.screen(q, count=100)["quotes"]:
+                seen[x["symbol"]] = x
+        except Exception as e:
+            print("screen error", q, e)
+    return pick_market_movers(seen.values(), min(390, mins))
+
+
+def pick_market_movers(quotes, mins):
+    out = {}
+    for x in quotes:
+        t = x.get("symbol", "")
+        p, ch = x.get("regularMarketPrice") or 0, x.get("regularMarketChangePercent") or 0
+        v, av, cap = x.get("regularMarketVolume") or 0, x.get("averageDailyVolume3Month") or 0, x.get("marketCap") or 0
+        if t in WATCH or x.get("quoteType") != "EQUITY" or "." in t or "-" in t or p < 1 or cap < MARKET_MIN_CAP or not av:
+            continue
+        pace = v / (av * mins / 390)
+        if abs(ch) >= MARKET_MOVE_PCT and pace >= MARKET_VOL_MULT:
+            out[t] = (round(ch, 1), round(p, 2), round(pace, 1), round(cap / 1e9, 1), (x.get("shortName") or "")[:30])
+    top = sorted(out, key=lambda t: -abs(out[t][0]))[:MAX_MARKET_MOVERS]
+    return {t: out[t] for t in top}
+
+
+def quick_headline(t):
+    """Newest non-junk Yahoo headline for a ticker outside the watch list."""
+    try:
+        f = feedparser.parse(requests.get(f"https://feeds.finance.yahoo.com/rss/2.0/headline?s={t}&region=US&lang=en-US",
+                                          headers={"User-Agent": "Mozilla/5.0 news-radar"}, timeout=15).content)
+        for e in f.entries[:10]:
+            if not re.search(JUNK, e.get("title", "").lower()):
+                return e["title"]
+    except Exception:
+        pass
+    return "no headline found yet (check the news)"
 
 
 # ------------------------------------------- output -------------------------------------------
@@ -260,6 +316,16 @@ def main():
             for t, (pct, px, pace) in group:
                 alerts.append((10 + abs(pct) + (10 if t in HOLDINGS else 0), f"{ping([t])}{'📈' if pct > 0 else '📉'} **MOVER · ${t} {arrow}{abs(pct)}%** · ${px} · volume {pace}x normal\n↳ Why: {why(t)[:200]}",
                                None, [t], side))
+
+    # 3b) MARKET MOVER alerts: big moves in names NOT on the watch list (new themes, overreactions elsewhere)
+    for t, (pct, px, pace, capb, nm) in market_movers().items():
+        side = "up" if pct > 0 else "down"
+        if st["movers"].get(t) == side:
+            continue
+        arrow = "▲" if pct > 0 else "▼"
+        alerts.append((min(19, 8 + abs(pct) / 2),
+                       f"🌐 **MARKET MOVER · ${t} {arrow}{abs(pct)}%** · ${px} · {nm} · ${capb}B cap · volume {pace}x normal (not on watch list)\n↳ Why: {quick_headline(t)[:200]}",
+                       None, [t], side))
 
     # 4) SCOOP alerts: credible early stories, posted before the stock moves
     for c, w, k, n, link in stories:
