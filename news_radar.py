@@ -31,7 +31,10 @@ BASKET = ("MRVL LITE COHR CBRS ANT ASTS FLY OKLO SYM LEU FRMI BE FCEL TSLA SPCX 
           "VST SMR RKLB MDB DELL ORCL MSFT AMZN "
           # Dec 8 themes: health, obesity, cannabis, psychedelics, gene editing, eVTOL, robotaxi, batteries, crypto policy, China, metals
           "MOD MRNA BNTX NVAX QDEL SIGA EBS VKTX TLRY CGC MSOS CMPS MNMD CRSP NTLA BEAM JOBY ACHR PONY MBLY "
-          "QS SLDP EOSE FLNC COIN CRCL HOOD MSTR BABA PDD NIO CDE PAAS ALB SQM").split()
+          "QS SLDP EOSE FLNC COIN CRCL HOOD MSTR BABA PDD NIO CDE PAAS ALB SQM "
+          # Dec 12 WATCH THEMES (RUNBOOK): credit-cycle advisors, oil restock, identity, DC water/utilities, trades, airlines/travel
+          "HLI PJT LAZ FCN MC EVR ARCC OBDC CNQ SU CVE YOU MITK XYL ECL VLTO NI XEL UTI LINC "
+          "AAL UAL DAL JBLU ALK ULCC BKNG EXPE").split()
 WATCH = HOLDINGS + BASKET
 NAMES = {"nvidia": "NVDA", "alphabet": "GOOG", "google": "GOOG", "meta platforms": "META", "take-two": "TTWO",
          "axt inc": "AXTI", "iren": "IREN", "marvell": "MRVL", "lumentum": "LITE", "coherent": "COHR", "cerebras": "CBRS",
@@ -43,8 +46,16 @@ NAMES = {"nvidia": "NVDA", "alphabet": "GOOG", "google": "GOOG", "meta platforms
          "crowdstrike": "CRWD", "cloudflare": "NET", "fortinet": "FTNT", "okta": "OKTA", "booz allen": "BAH",
          "leidos": "LDOS", "astera labs": "ALAB", "credo": "CRDO", "applied optoelectronics": "AAOI", "vertiv": "VRT",
          "ge vernova": "GEV", "constellation energy": "CEG", "vistra": "VST", "nuscale": "SMR", "rocket lab": "RKLB",
-         "mongodb": "MDB", "dell": "DELL", "oracle": "ORCL", "microsoft": "MSFT", "amazon": "AMZN", "sivers": "SIVE.ST"}
-AMBIG = {"BE", "MU", "ANT", "FLY", "SYM", "NET", "ON", "DELL", "HOOD", "MOD"}   # tickers that are normal words: need $BE / (NYSE: BE) / name
+         "mongodb": "MDB", "dell": "DELL", "oracle": "ORCL", "microsoft": "MSFT", "amazon": "AMZN", "sivers": "SIVE.ST",
+         # Dec 12 WATCH THEMES
+         "houlihan lokey": "HLI", "pjt partners": "PJT", "lazard": "LAZ", "fti consulting": "FCN", "moelis": "MC",
+         "evercore": "EVR", "ares capital": "ARCC", "blue owl": "OBDC", "canadian natural": "CNQ", "suncor": "SU",
+         "cenovus": "CVE", "clear secure": "YOU", "mitek": "MITK", "xylem": "XYL", "ecolab": "ECL", "veralto": "VLTO",
+         "nisource": "NI", "xcel energy": "XEL", "universal technical institute": "UTI", "lincoln educational": "LINC",
+         "american airlines": "AAL", "united airlines": "UAL", "delta air lines": "DAL", "jetblue": "JBLU",
+         "alaska air": "ALK", "frontier airlines": "ULCC", "booking holdings": "BKNG", "expedia": "EXPE"}
+AMBIG = {"BE", "MU", "ANT", "FLY", "SYM", "NET", "ON", "DELL", "HOOD", "MOD",
+         "YOU", "SU", "NI", "MC", "CVE", "UTI", "DAL", "ALK", "ECL"}   # tickers that are normal words: need $BE / (NYSE: BE) / name
 
 GIANTS = r"nvidia|openai|anthropic|spacex|xai|microsoft|google|alphabet|amazon|aws|meta|oracle|apple|tesla|broadcom|pentagon|department of (defense|energy|war)|nasa|space force|\barmy\b|\bnavy\b|air force|darpa|hyperscaler"
 DEAL = r"agreement|collaborat|partner|acqui|takeover|merger|buyout|contract|order|award|partnership|selected|supply deal|purchase|raises? (guidance|outlook)|approval|added to (the )?(s&p|nasdaq)|join(s)? the (s&p|nasdaq)"
