@@ -1,20 +1,65 @@
 {
   "_note": "PUBLIC REPO: put only price levels here. Never cost basis, share counts or account size.",
   "levels": {
-    "IREN": {"below": 11.75, "why": "Nov 20 low (WATCH line)"},
-    "AXTI": {"below": 27.61, "why": "look-again line (long-term hold)"},
-    "META": {"below": 558.68, "why": "thesis wrong level"},
-    "TTWO": {"below": 204.0, "why": "gap fails"},
-    "DRAM": {"below": 31.92, "why": "Nov 25 low"},
-    "MRVL": {"below": 144.0, "why": "log #5 overreaction call"},
-    "NVDA": {"below": 124.30, "why": "Nov 20 post-news low"}
+    "IREN": {
+      "below": 11.75,
+      "why": "Nov 20 low (WATCH line)"
+    },
+    "AXTI": {
+      "below": 27.61,
+      "why": "look-again line (long-term hold)"
+    },
+    "META": {
+      "below": 558.68,
+      "why": "thesis wrong level"
+    },
+    "TTWO": {
+      "below": 204.0,
+      "why": "gap fails"
+    },
+    "DRAM": {
+      "below": 31.92,
+      "why": "Nov 25 low"
+    },
+    "MRVL": {
+      "below": 144.0,
+      "why": "log #5 overreaction call"
+    },
+    "NVDA": {
+      "below": 124.3,
+      "why": "Nov 20 post-news low"
+    }
   },
   "spec_tracker": {
-    "CBRS": 77.84, "ASTS": 27.58, "FLY": 20.70, "OKLO": 17.30, "SYM": 33.17, "LEU": 84.86, "FRMI": 1.81
+    "CBRS": 77.84,
+    "ASTS": 27.58,
+    "FLY": 20.7,
+    "OKLO": 17.3,
+    "SYM": 33.17,
+    "LEU": 84.86,
+    "FRMI": 1.81,
+    "TZOO": 5.42
   },
-  "two_hundred_week": ["ISRG", "ODFL", "ADSK", "SYK", "SYM"],
+  "two_hundred_week": [
+    "ISRG",
+    "ODFL",
+    "ADSK",
+    "SYK",
+    "SYM"
+  ],
   "paper_book": {
-    "start": 100000, "cash": 70414, "spy_ref_date": "2026-12-01",
-    "positions": {"ISRG": 9, "SYK": 12, "ADSK": 16, "SPGI": 6, "META": 6, "GOOG": 13, "AVGO": 11, "TSM": 10}
+    "start": 100000,
+    "cash": 70414,
+    "spy_ref_date": "2026-12-01",
+    "positions": {
+      "ISRG": 9,
+      "SYK": 12,
+      "ADSK": 16,
+      "SPGI": 6,
+      "META": 6,
+      "GOOG": 13,
+      "AVGO": 11,
+      "TSM": 10
+    }
   }
 }
