@@ -40,11 +40,18 @@ for s,x in seen.items():
     if x.get('quoteType')!='EQUITY' or re.search(r'(W|WS|R|U)$',s) and len(s)>4 or p<1 or v*p<2e6 or ch<8 or cap>2e10: continue
     th=T2.get(s) or next((k for k,r in KW.items() if re.search(r,nm,re.I)),'other')
     rows.append((th,s,round(p,2),round(ch,1),round(v/av,1),round(cap/1e6),nm[:28]))
+# Dec 12: names that match no theme get Yahoo's industry label, so 3+ names from an UNKNOWN theme can still ignite
+oth=sorted((r for r in rows if r[0]=='other'),key=lambda r:-r[3])[:40]
+for r in oth:
+    try: ind=yf.Ticker(r[1]).info.get('industry') or ''
+    except Exception: ind=''
+    if ind:
+        i=rows.index(r); rows[i]=(('BIOTECH' if re.search(r'biotech|pharma|drug',ind,re.I) else 'NEW: '+ind),)+r[1:]
 from collections import defaultdict
 g=defaultdict(list)
 for r in rows: g[r[0]].append(r)
 print('candidates',len(rows),'(price>=$1, >=$2M traded, >=+8%, no warrants/rights/units)')
 for th,L in sorted(g.items(),key=lambda kv:-len(kv[1])):
     tag='🔥 IGNITION' if th not in('other','BIOTECH') and len(L)>=3 else ('🟡 pair' if th!='other' and len(L)==2 else '')
-    print(f'{th} [{len(L)}] {tag}')
+    print(f'{th} [{len(L)}] {tag}' + (' · ' + ' '.join(f'{r[1]} {r[3]:+}%' for r in sorted(L,key=lambda r:-r[3])[:6]) if tag else ''))
     for r in sorted(L,key=lambda r:-r[3])[:8]: print(f'   {r[1]:6} ${r[2]} {r[3]:+}% vol {r[4]}x cap ${r[5]}M  {r[6]}')
