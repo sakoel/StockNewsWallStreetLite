@@ -1,0 +1,46 @@
+name: market-scans
+on:
+  schedule:
+    - cron: "15 15 * * 1-5"   # 10:15 ET  midday
+    - cron: "10 20 * * 1-5"   # 15:10 ET  preclose (before Claude's 3:31 news check)
+    - cron: "35 21 * * 1-5"   # 16:35 ET  close (before Claude's 4:47 dip scan)
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "midday | preclose | close"
+        default: "close"
+permissions:
+  contents: write
+concurrency:
+  group: market-scans
+  cancel-in-progress: false
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install yfinance scipy pandas requests
+      - name: Pick mode
+        id: m
+        run: |
+          if [ -n "${{ github.event.inputs.mode }}" ]; then echo "mode=${{ github.event.inputs.mode }}" >> $GITHUB_OUTPUT;
+          elif [ "${{ github.event.schedule }}" = "15 15 * * 1-5" ]; then echo "mode=midday" >> $GITHUB_OUTPUT;
+          elif [ "${{ github.event.schedule }}" = "10 20 * * 1-5" ]; then echo "mode=preclose" >> $GITHUB_OUTPUT;
+          else echo "mode=close" >> $GITHUB_OUTPUT; fi
+      - name: Run scans
+        env:
+          SCANS_WEBHOOK: ${{ secrets.SCANS_WEBHOOK }}
+          PING_USER_ID: ${{ secrets.PING_USER_ID }}
+        run: python scans/run_scans.py ${{ steps.m.outputs.mode }}
+      - name: Save bottom-checklist history
+        run: |
+          git config user.name "market-scans-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add scans/bottom_log.csv || true
+          git commit -m "scan log" || echo "nothing to commit"
+          git pull --rebase || true
+          git push || true
