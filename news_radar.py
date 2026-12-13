@@ -34,7 +34,7 @@ BASKET = ("MRVL LITE COHR CBRS ANT ASTS FLY OKLO SYM LEU FRMI BE FCEL TSLA SPCX 
           "QS SLDP EOSE FLNC COIN CRCL HOOD MSTR BABA PDD NIO CDE PAAS ALB SQM "
           # Dec 12 WATCH THEMES (RUNBOOK): credit-cycle advisors, oil restock, identity, DC water/utilities, trades, airlines/travel
           "HLI PJT LAZ FCN MC EVR ARCC OBDC CNQ SU CVE YOU MITK XYL ECL VLTO NI XEL UTI LINC "
-          "AAL UAL DAL JBLU ALK ULCC BKNG EXPE TZOO").split()
+          "AAL UAL DAL JBLU ALK ULCC BKNG EXPE TZOO RFIL MRAM").split()
 WATCH = HOLDINGS + BASKET
 NAMES = {"nvidia": "NVDA", "alphabet": "GOOG", "google": "GOOG", "meta platforms": "META", "take-two": "TTWO",
          "axt inc": "AXTI", "iren": "IREN", "marvell": "MRVL", "lumentum": "LITE", "coherent": "COHR", "cerebras": "CBRS",
@@ -53,9 +53,9 @@ NAMES = {"nvidia": "NVDA", "alphabet": "GOOG", "google": "GOOG", "meta platforms
          "cenovus": "CVE", "clear secure": "YOU", "mitek": "MITK", "xylem": "XYL", "ecolab": "ECL", "veralto": "VLTO",
          "nisource": "NI", "xcel energy": "XEL", "universal technical institute": "UTI", "lincoln educational": "LINC",
          "american airlines": "AAL", "united airlines": "UAL", "delta air lines": "DAL", "jetblue": "JBLU",
-         "alaska air": "ALK", "frontier airlines": "ULCC", "booking holdings": "BKNG", "expedia": "EXPE", "travelzoo": "TZOO"}
+         "alaska air": "ALK", "frontier airlines": "ULCC", "booking holdings": "BKNG", "expedia": "EXPE", "travelzoo": "TZOO", "rf industries": "RFIL", "everspin": "MRAM"}
 AMBIG = {"BE", "MU", "ANT", "FLY", "SYM", "NET", "ON", "DELL", "HOOD", "MOD",
-         "YOU", "SU", "NI", "MC", "CVE", "UTI", "DAL", "ALK", "ECL"}   # tickers that are normal words: need $BE / (NYSE: BE) / name
+         "YOU", "SU", "NI", "MC", "CVE", "UTI", "DAL", "ALK", "ECL", "MRAM"}   # tickers that are normal words: need $BE / (NYSE: BE) / name
 
 GIANTS = r"nvidia|openai|anthropic|spacex|xai|microsoft|google|alphabet|amazon|aws|meta|oracle|apple|tesla|broadcom|pentagon|department of (defense|energy|war)|nasa|space force|\barmy\b|\bnavy\b|air force|darpa|hyperscaler"
 DEAL = r"agreement|collaborat|partner|acqui|takeover|merger|buyout|contract|order|award|partnership|selected|supply deal|purchase|raises? (guidance|outlook)|approval|added to (the )?(s&p|nasdaq)|join(s)? the (s&p|nasdaq)"
