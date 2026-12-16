@@ -47,7 +47,8 @@
     "ODFL",
     "ADSK",
     "SYK",
-    "SYM"
+    "SYM",
+    "SLV"
   ],
   "paper_book": {
     "start": 100000,
@@ -62,6 +63,209 @@
       "GOOG": 13,
       "AVGO": 11,
       "TSM": 10
+    }
+  },
+  "divergence": {
+    "_note": "Expected direction per market under the CURRENT regime: 1 = should rise, -1 = should fall/lag, 0 = either way matters. [exp, tag, meaning if it goes against]; for 0: [0, tag_up, meaning_up, tag_down, meaning_down]. Flip these when the regime changes (see the 2027 playbook).",
+    "regime": "A (Hot & Hiking) since Dec 9, 2026",
+    "baskets": {
+      "RATES": {
+        "SHY": [
+          -1,
+          "CUT",
+          "2y bonds rallying"
+        ],
+        "TLT": [
+          -1,
+          "CUT",
+          "long bonds rallying"
+        ],
+        "UUP": [
+          1,
+          "CUT",
+          "dollar weakening"
+        ],
+        "GLD": [
+          -1,
+          "CUT",
+          "gold rallying"
+        ],
+        "SLV": [
+          -1,
+          "CUT",
+          "silver rallying"
+        ],
+        "IWM/SPY": [
+          -1,
+          "CUT",
+          "small caps leading"
+        ],
+        "XHB": [
+          -1,
+          "CUT",
+          "homebuilders rallying"
+        ],
+        "KRE": [
+          -1,
+          "CUT",
+          "regional banks rallying"
+        ],
+        "XLU": [
+          -1,
+          "CUT",
+          "utilities rallying"
+        ]
+      },
+      "GROWTH": {
+        "CPER": [
+          1,
+          "RECESSION",
+          "copper falling"
+        ],
+        "IWM": [
+          1,
+          "RECESSION",
+          "small caps falling"
+        ],
+        "XLY/XLP": [
+          1,
+          "RECESSION",
+          "staples beating discretionary"
+        ]
+      },
+      "AI_CAPEX": {
+        "SMH/SPY": [
+          1,
+          "CAPEX_CUT",
+          "chips lagging the market"
+        ],
+        "MU": [
+          1,
+          "CAPEX_CUT",
+          "memory falling"
+        ],
+        "AVGO": [
+          1,
+          "CAPEX_CUT",
+          "AVGO falling"
+        ],
+        "MRVL": [
+          1,
+          "CAPEX_CUT",
+          "MRVL falling"
+        ],
+        "NVDA": [
+          1,
+          "CAPEX_CUT",
+          "NVDA falling"
+        ],
+        "TSM": [
+          1,
+          "CAPEX_CUT",
+          "TSMC falling"
+        ],
+        "VRT": [
+          1,
+          "CAPEX_CUT",
+          "data-center power falling"
+        ],
+        "ETN": [
+          1,
+          "CAPEX_CUT",
+          "electrical gear falling"
+        ],
+        "CEG": [
+          1,
+          "CAPEX_CUT",
+          "AI power falling"
+        ],
+        "SMCI": [
+          1,
+          "CAPEX_CUT",
+          "servers falling"
+        ],
+        "DELL": [
+          1,
+          "CAPEX_CUT",
+          "servers falling"
+        ],
+        "IREN": [
+          -1,
+          "EASING",
+          "neoclouds rallying (financing easing)"
+        ],
+        "CRWV": [
+          -1,
+          "EASING",
+          "neoclouds rallying (financing easing)"
+        ],
+        "APLD": [
+          -1,
+          "EASING",
+          "neoclouds rallying (financing easing)"
+        ]
+      },
+      "OIL_WAR": {
+        "BZ=F": [
+          0,
+          "HORMUZ",
+          "oil spiking",
+          "DEAL",
+          "oil sliding"
+        ],
+        "XLE": [
+          0,
+          "HORMUZ",
+          "energy surging",
+          "DEAL",
+          "energy sliding"
+        ],
+        "FRO": [
+          0,
+          "HORMUZ",
+          "tankers surging",
+          "DEAL",
+          "tankers sliding"
+        ],
+        "ITA": [
+          0,
+          "HORMUZ",
+          "defense surging",
+          "DEAL",
+          "defense sliding"
+        ],
+        "JETS": [
+          0,
+          "DEAL",
+          "airlines surging",
+          "HORMUZ",
+          "airlines sliding"
+        ],
+        "BKNG": [
+          0,
+          "DEAL",
+          "travel surging",
+          "HORMUZ",
+          "travel sliding"
+        ]
+      },
+      "STRESS": {
+        "HYG/IEF": [
+          1,
+          "STRESS",
+          "credit cracking"
+        ],
+        "^VIX": [
+          -1,
+          "STRESS",
+          "VIX rising"
+        ],
+        "KRE/SPY": [
+          1,
+          "STRESS",
+          "regional banks breaking"
+        ]
+      }
     }
   }
 }
