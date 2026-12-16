@@ -86,6 +86,7 @@ GNEWS = ['"sources say" (acquisition OR merger OR deal OR stake)', '"people fami
 WEBHOOK = os.environ.get("DISCORD_WEBHOOK", "")
 SEC_UA = os.environ.get("SEC_UA", "news-radar contact@example.com")
 STATE_FILE, ARCHIVE = "state.json", "headlines.csv"
+SEEN_MAX = 20000   # headline memory; was sorted()[-8000:], which dropped random keys so old headlines came back as new every run
 FEEDS = (["https://nvidianews.nvidia.com/releases.xml",
           "https://www.globenewswire.com/RssFeed/subjectcode/27-Mergers%20And%20Acquisitions/feedTitle/GlobeNewswire",
           "https://www.globenewswire.com/RssFeed/industry/9576-Semiconductors/feedTitle/GlobeNewswire",
@@ -248,6 +249,7 @@ def main():
         pass
     first_run = not st["seen"]
     seen, today, now = set(st["seen"]), (dt.datetime.utcnow() - dt.timedelta(hours=5)).date().isoformat(), time.time()
+    seen_order = list(st["seen"])                  # oldest first; new keys are appended so the cap drops the OLDEST
     if st["day"] != today:
         st.update(day=today, count=0, night=0, movers={})
     st.setdefault("night", 0)
@@ -265,7 +267,7 @@ def main():
             key = hashlib.sha1((e.get("link") or e.get("title", "")).encode()).hexdigest()
             if key in seen:
                 continue
-            seen.add(key)
+            seen.add(key); seen_order.append(key)
             c = classify(e.get("title", ""), re.sub("<[^>]+>", " ", e.get("summary", "")), url)
             if not c:
                 continue
@@ -289,15 +291,19 @@ def main():
 
     # 2) archive everything (for looking back)
     new_file = not os.path.exists(ARCHIVE)
+    archived = set() if new_file else {r[-1] for r in csv.reader(open(ARCHIVE, newline="")) if r}   # never archive a link twice
     with open(ARCHIVE, "a", newline="") as f:
         wr = csv.writer(f)
         if new_file:
             wr.writerow(["time_utc", "tickers", "kind", "stage", "tier", "sources", "title", "link"])
         for c, w, k, n, link in stories:
+            if link in archived:
+                continue
+            archived.add(link)
             wr.writerow([dt.datetime.utcnow().isoformat(timespec="minutes"), " ".join(c["tick"]), c["kind"], c["stage"], c["tier"], n, c["title"], link])
 
     if first_run:                                  # first run only builds memory
-        st["seen"] = sorted(seen)[-8000:]; json.dump(st, open(STATE_FILE, "w")); print("memory built"); return
+        st["seen"] = seen_order[-SEEN_MAX:]; json.dump(st, open(STATE_FILE, "w")); print("memory built"); return
 
     def already(w, k):
         return any(same_story(w, set(p["w"]), k, tuple(p["k"])) for p in st["posted"])
@@ -373,7 +379,7 @@ def main():
         if story:
             w, k, tick, title = story
             st["posted"].append({"t": now, "w": sorted(w), "k": list(k), "tick": tick, "title": title})
-    st["seen"] = sorted(seen)[-8000:]
+    st["seen"] = seen_order[-SEEN_MAX:]
     json.dump(st, open(STATE_FILE, "w"))
     print(f"stories {len(stories)} alerts {len(alerts)} posted {min(len(alerts), max(0, room))}")
 
