@@ -18,7 +18,11 @@ MAX_ALERTS_PER_DAY = 12   # market-hours budget (8:00-16:30 ET weekdays)
 MAX_OVERNIGHT = 4         # nights/weekends: only the best few, so the day budget is never eaten before the open
 PRIORITY_SCORE = 20       # holdings, GROUP MOVES, credible (stage 2) rumors: always post, even if the budget is used
 HARD_CAP_PER_DAY = 25     # absolute ceiling, so priority alerts can never spam
-PING_USER_ID = os.environ.get("PING_USER_ID", "")   # your Discord user id (optional) -> @mention on top alerts
+PING_USER_ID = os.environ.get("PING_USER_ID", "")
+# Dec 19: always-on server mode. On the server the radar runs every ~60s; the fast sources (wires, SEC, Nvidia) are read
+# every run, the slow/heavy ones (Yahoo per-ticker, Google News, Reddit, price movers) only every RADAR_SLOW_EVERY seconds
+# so Yahoo does not block us. GitHub Actions leaves it at 0 = read everything every run (old behaviour).
+SLOW_EVERY = int(os.environ.get("RADAR_SLOW_EVERY", "0"))   # your Discord user id (optional) -> @mention on top alerts
 # Dec 12: MARKET-WIDE movers (names NOT in the watch list), from Yahoo's gainers / losers / most-active screens
 MARKET_MOVE_PCT = 7.0     # outside names: |% vs prior close| at least this...
 MARKET_MIN_CAP = 2e9      # ...market cap at least $2B (skips pump-and-dump microcaps)...
@@ -334,10 +338,15 @@ def main():
         st.update(day=today, count=0, night=0, movers={})
     st.setdefault("night", 0)
     st["posted"] = [p for p in st["posted"] if now - p["t"] < 24 * 3600]
+    slow = now - st.get("slow_t", 0) >= SLOW_EVERY
+    if slow:
+        st["slow_t"] = now
 
     # 1) collect + classify + group into stories
     stories = []                                   # [classification, words, key, n_sources, link]
     for url in FEEDS:
+        if not slow and not re.search(r"sec\.gov|globenewswire|prnewswire|businesswire|newswire\.com|nvidianews", url):
+            continue
         try:
             hdr = {"User-Agent": SEC_UA if "sec.gov" in url else "Mozilla/5.0 news-radar"}
             feed = feedparser.parse(requests.get(url, headers=hdr, timeout=20).content)
@@ -401,7 +410,7 @@ def main():
         if t in st["heads"]:
             return st["heads"][t][1]
         return "no headline found yet (check for rumors)"
-    mv = {t: v for t, v in movers().items() if st["movers"].get(t) != ("up" if v[0] > 0 else "down")}
+    mv = {t: v for t, v in (movers() if slow else {}).items() if st["movers"].get(t) != ("up" if v[0] > 0 else "down")}
     for side, arrow in (("up", "▲"), ("down", "▼")):
         group = sorted([(t, v) for t, v in mv.items() if (v[0] > 0) == (side == "up")], key=lambda x: -abs(x[1][0]))
         if len(group) >= 3:
@@ -415,7 +424,7 @@ def main():
                                None, [t], side))
 
     # 3b) MARKET MOVER alerts: big moves in names NOT on the watch list (new themes, overreactions elsewhere)
-    for t, (pct, px, pace, capb, nm) in market_movers().items():
+    for t, (pct, px, pace, capb, nm) in (market_movers() if slow else {}).items():
         side = "up" if pct > 0 else "down"
         if st["movers"].get(t) == side:
             continue
