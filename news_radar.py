@@ -8,7 +8,8 @@ Two alert types, everything else is archived quietly:
 All tuning lives in SETTINGS. Run test_radar.py before changing anything.
 """
 import os, re, json, csv, hashlib, time, datetime as dt
-import feedparser, requests
+import feedparser, requests, warnings
+warnings.filterwarnings("ignore", category=DeprecationWarning)
 
 # ============================ SETTINGS (edit these, not the code) ============================
 MOVE_PCT = 5.0            # mover alert: |% vs prior close| at least this...
