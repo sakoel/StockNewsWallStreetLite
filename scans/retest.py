@@ -1,0 +1,86 @@
+# POST-EARNINGS / BREAKOUT RETEST (Sako, Dec 19, 2026 - PANW lesson; rules in RUNBOOK "SETUP: POST-EARNINGS RETEST").
+# Breakout day = close +7% or more on 2x+ the 20-day average volume ($2B+ caps).
+# Watch each breakout for 10 sessions. Alerts:
+#   !! RETEST  = today's low came back within 3% of the breakout close, close held above -1%, volume <= 50% of breakout day
+#   FAILED     = close more than 3% below the breakout close (setup dead)
+#   2ND LEG    = close 15%+ above the breakout close (don't chase)
+# Universe = od2.py's list + today's market-wide gainers/actives ($2B+); market-wide names are remembered in retest_watch.csv.
+import os, re, csv, datetime as dt, warnings
+import yfinance as yf
+warnings.filterwarnings('ignore')
+H = os.path.dirname(os.path.abspath(__file__))
+WATCH = os.path.join(H, 'retest_watch.csv')
+MOVE, VOLX, NEAR, HOLD, FAIL, LEG, DRY, DAYS = 7.0, 2.0, 3.0, -1.0, -3.0, 15.0, 0.5, 10
+
+src = open(os.path.join(H, 'od2.py')).read()
+U = set(re.search(r'U="""(.*?)"""', src, re.S).group(1).split())
+extra = {}
+if os.path.exists(WATCH):
+    for r in csv.DictReader(open(WATCH)):
+        extra[r['ticker']] = r['added']
+for q in ('day_gainers', 'most_actives'):
+    try:
+        for x in yf.screen(q, count=100)['quotes']:
+            s = x.get('symbol', '')
+            if x.get('quoteType') == 'EQUITY' and (x.get('marketCap') or 0) >= 2e9 and '.' not in s and '-' not in s and s not in U:
+                extra.setdefault(s, str(dt.date.today()))
+    except Exception as e:
+        print('screen fail', q, e)
+cut = dt.date.today() - dt.timedelta(days=21)
+extra = {k: v for k, v in extra.items() if dt.date.fromisoformat(v) >= cut}
+tick = sorted(U | set(extra))
+AS_OF = os.environ.get('RETEST_AS_OF')  # testing only: pretend today is this date
+d = yf.download(tick, period='6mo', progress=False, auto_adjust=False)
+if AS_OF:
+    d = d[d.index <= AS_OF]
+C, L, V = d['Close'], d['Low'], d['Volume']
+ret = C.pct_change() * 100
+avgv = V.rolling(20).mean().shift(1)
+n = len(C)
+retest, failed, leg, live, new = [], [], [], [], []
+for t in tick:
+    if t not in C or C[t].dropna().empty:
+        continue
+    for i in reversed(range(max(21, n - 1 - DAYS), n)):
+        r, v, a = ret[t].iloc[i], V[t].iloc[i], avgv[t].iloc[i]
+        if not (r >= MOVE and a and v >= VOLX * a):
+            continue
+        bc, bv, bd = C[t].iloc[i], v, C.index[i].date()
+        if i == n - 1:
+            new.append(f'{t} +{r:.0f}% vol {v / a:.1f}x close {bc:.2f}')
+            break
+        path = C[t].iloc[i + 1:]
+        if (path / bc - 1).min() * 100 < FAIL:
+            if (C[t].iloc[-1] / bc - 1) * 100 < FAIL and (C[t].iloc[-2] / bc - 1) * 100 >= FAIL:
+                failed.append(f'{t} (broke {bd} close {bc:.2f}) now {C[t].iloc[-1]:.2f}')
+            break
+        if (path / bc - 1).max() * 100 >= LEG:
+            if (C[t].iloc[-2] / bc - 1) * 100 < LEG <= (C[t].iloc[-1] / bc - 1) * 100:
+                leg.append(f'{t} +{(C[t].iloc[-1] / bc - 1) * 100:.0f}% vs {bd} breakout - 2nd leg, do not chase')
+            break
+        lo, cl, tv = L[t].iloc[-1], C[t].iloc[-1], V[t].iloc[-1]
+        near = (lo / bc - 1) * 100 <= NEAR
+        held = (cl / bc - 1) * 100 >= HOLD
+        dry = tv <= DRY * bv
+        sess = n - 1 - i
+        if near and held and dry:
+            retest.append(f'!! RETEST {t}: breakout {bd} close {bc:.2f} (+{r:.0f}%, {bv / a:.1f}x vol) · today low {lo:.2f} close {cl:.2f} · vol {tv / bv:.0%} of breakout · day {sess} · wrong < {min(lo, cl):.2f}')
+        else:
+            live.append(f'{t} {bd} {bc:.2f} now {cl:.2f} ({(cl / bc - 1) * 100:+.0f}%) d{sess}')
+        break  # newest breakout per ticker only
+if not AS_OF:
+  with open(WATCH, 'w', newline='') as f:
+    w = csv.writer(f); w.writerow(['ticker', 'added'])
+    for k, v in sorted(extra.items()):
+      w.writerow([k, v])
+print('🔁 RETEST WATCH (breakout = +7% on 2x vol; retest = back within 3% on <=50% vol, 10 sessions)')
+print('date', C.index[-1].date(), '· universe', len(tick))
+for l in retest:
+    print(l)
+if new:
+    print('NEW BREAKOUTS today (watch for retest):', ' · '.join(new[:12]))
+if leg:
+    print('2ND LEG:', ' · '.join(leg[:8]))
+if failed:
+    print('FAILED:', ' · '.join(failed[:8]))
+print('watching', len(live), ':', ' · '.join(live[:15]) if live else 'none')
