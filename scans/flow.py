@@ -1,6 +1,8 @@
 # FLOW SCAN (Sako, Dec 19, 2026). Runs at the close. Rules saved in the RUNBOOK ("MORE SETUPS").
 #  1. QUIET VOLUME   : volume >= 5x the 20-day average but |move| < 2%  -> someone big trading without moving price (RFIL Dec 11 lesson)
 #  2. RS LEADERS     : only on days SPY falls >= 1%: names within 3% of their 52-week high that closed green (Dec 2026 security rotation lesson)
+#  4. FALLEN ANGEL : a stock 40%+ below its 52-week high jumps 15%+ on 3x+ volume (cap >= $300M) = possible big catalyst on a beaten-down name
+#                     (WOLF Dec 17: Micron $600M deal). Claude's runs confirm the news, grade it, and check for a prior rumor/leak.
 #  3. SHORT WATCH    : spec/holding names: short % of float + days to cover (Yahoo/FINRA, twice a month),
 #                      borrow available + fee trend (iBorrowDesk, Interactive Brokers data), today's FINRA short-volume share.
 #                      !! SQUEEZE WATCH = short >= 15% of float, days to cover >= 5, and borrow availability down >= 50% or fee up >= 50% over ~3 days.
@@ -12,8 +14,20 @@ cfg = json.load(open(os.path.join(H, 'config.json')))
 U = set(re.search(r'U="""(.*?)"""', open(os.path.join(H, 'od2.py')).read(), re.S).group(1).split())
 SPEC = list(cfg.get('spec_tracker', {}))
 HOLD = list(cfg.get('levels', {}))
-tick = sorted(U | set(SPEC) | set(HOLD) | {'SPY'})
+GAIN = set()
+for q in ('day_gainers', 'small_cap_gainers'):
+    try:
+        for x in yf.screen(q, count=100)['quotes']:
+            sy = x.get('symbol', '')
+            if x.get('quoteType') == 'EQUITY' and (x.get('marketCap') or 0) >= 3e8 and '.' not in sy and '-' not in sy:
+                GAIN.add(sy)
+    except Exception:
+        pass
+tick = sorted(U | set(SPEC) | set(HOLD) | GAIN | {'SPY'})
+AS_OF = os.environ.get('FLOW_AS_OF')  # testing only
 d = yf.download(tick, period='1y', progress=False, auto_adjust=False)
+if AS_OF:
+    d = d[d.index <= AS_OF]
 C, V = d['Close'], d['Volume']
 ret = C.pct_change() * 100
 avgv = V.rolling(20).mean().shift(1)
@@ -31,6 +45,19 @@ for _, l in sorted(quiet, reverse=True)[:8]:
     print('!! QUIET VOLUME', l)
 if not quiet:
     print('quiet volume: none')
+
+hi52 = C.rolling(252, min_periods=60).max().shift(1).iloc[-1]
+fa = []
+for t in tick:
+    if t == 'SPY' or t not in C or not hi52.get(t):
+        continue
+    r, v, a, pc = ret[t].iloc[-1], V[t].iloc[-1], avgv[t].iloc[-1], C[t].iloc[-2]
+    if a and r >= 15 and v >= 3 * a and pc <= 0.6 * hi52[t]:
+        fa.append(f'!! FALLEN ANGEL {t} {r:+.0f}% on {v / a:.1f}x vol · was {(pc / hi52[t] - 1) * 100:.0f}% off 52w high · close {C[t].iloc[-1]:.2f} - confirm the news')
+for l in fa[:8]:
+    print(l)
+if not fa:
+    print('fallen angels: none')
 
 spy = ret['SPY'].iloc[-1]
 if spy <= -1:
@@ -89,6 +116,8 @@ for t in names:
     sv = f'SV {fs[t]:.0f}%' if t in fs else ''
     tight = b and b[2] and (b[0] <= 0.5 * b[2] or (b[3] and b[1] >= 1.5 * b[3]))
     tag = '!! SQUEEZE WATCH ' if si >= 15 and dtc >= 5 and tight else ''
+    if AS_OF:
+        continue
     if si >= 10 or tight or tag:
         print(f'{tag}{t} SI {si:.1f}% DTC {dtc:.1f} · {bs} {sv}'.strip())
 print('(only names with SI >= 10% or tightening borrow are listed)')

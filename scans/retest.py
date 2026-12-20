@@ -1,8 +1,10 @@
 # POST-EARNINGS / BREAKOUT RETEST (Sako, Dec 19, 2026 - PANW lesson; rules in RUNBOOK "SETUP: POST-EARNINGS RETEST").
 # Breakout day = close +7% or more on 2x+ the 20-day average volume ($2B+ caps).
 # Watch each breakout for 10 sessions. Alerts:
-#   !! RETEST  = (from day 2) today's low came back within 3% of the breakout close, close held above -1%, volume <= 50% of breakout day
-#   FAILED     = close more than 3% below the breakout close (setup dead)
+#   ZONE       = breakout close down to MID (midpoint of the breakout day's move: prior close + half the gain). Scales with the move size.
+#   !! RETEST  = (from day 2) today's low traded into the zone, close held at/above MID, volume <= 50% of breakout day
+#   REVIEW     = closed below MID (gave back over half the move) -> not auto-failed: Sako + Claude decide on the close and price action
+#               (heavy or quiet selling, wick vs close, VWAP/9 EMA reclaim, news intact). If judged broken: out next day, no second extension.
 #   2ND LEG    = close 15%+ above the breakout close (don't chase)
 # Universe = od2.py's list + today's market-wide gainers/actives ($2B+); market-wide names are remembered in retest_watch.csv.
 import os, re, csv, datetime as dt, warnings
@@ -46,27 +48,27 @@ for t in tick:
         if not (r >= MOVE and a and v >= VOLX * a):
             continue
         bc, bv, bd = C[t].iloc[i], v, C.index[i].date()
+        mid = C[t].iloc[i - 1] + (bc - C[t].iloc[i - 1]) / 2
         if i == n - 1:
             new.append(f'{t} +{r:.0f}% vol {v / a:.1f}x close {bc:.2f}')
             break
         path = C[t].iloc[i + 1:]
-        if (path / bc - 1).min() * 100 < FAIL:
-            if (C[t].iloc[-1] / bc - 1) * 100 < FAIL and (C[t].iloc[-2] / bc - 1) * 100 >= FAIL:
-                failed.append(f'{t} (broke {bd} close {bc:.2f}) now {C[t].iloc[-1]:.2f}')
+        if C[t].iloc[-1] < mid:
+            failed.append(f'{t} closed {C[t].iloc[-1]:.2f} < mid {mid:.2f} (breakout {bd} close {bc:.2f}, vol {V[t].iloc[-1] / bv:.0%} of breakout)')
             break
         if (path / bc - 1).max() * 100 >= LEG:
             if (C[t].iloc[-2] / bc - 1) * 100 < LEG <= (C[t].iloc[-1] / bc - 1) * 100:
                 leg.append(f'{t} +{(C[t].iloc[-1] / bc - 1) * 100:.0f}% vs {bd} breakout - 2nd leg, do not chase')
             break
         lo, cl, tv = L[t].iloc[-1], C[t].iloc[-1], V[t].iloc[-1]
-        near = (lo / bc - 1) * 100 <= NEAR
-        held = (cl / bc - 1) * 100 >= HOLD
+        near = lo <= bc * (1 + NEAR / 100)
+        held = cl >= mid
         dry = tv <= DRY * bv
         sess = n - 1 - i
         if near and held and dry and sess >= 2:
-            retest.append(f'!! RETEST {t}: breakout {bd} close {bc:.2f} (+{r:.0f}%, {bv / a:.1f}x vol) · today low {lo:.2f} close {cl:.2f} · vol {tv / bv:.0%} of breakout · day {sess} · wrong < {min(lo, cl):.2f}')
+            retest.append(f'!! RETEST {t}: breakout {bd} close {bc:.2f} (+{r:.0f}%, {bv / a:.1f}x vol) · today low {lo:.2f} close {cl:.2f} · vol {tv / bv:.0%} of breakout · day {sess} · zone {mid:.2f}-{bc:.2f} · review on a close < {mid:.2f}')
         else:
-            live.append(f'{t} {bd} {bc:.2f} now {cl:.2f} ({(cl / bc - 1) * 100:+.0f}%) d{sess}')
+            live.append(f'{t} {bd} {bc:.2f} (mid {mid:.2f}) now {cl:.2f} ({(cl / bc - 1) * 100:+.0f}%) d{sess}')
         break  # newest breakout per ticker only
 
 # GAP FADE (avoid): today opened >= 5% above yesterday's close on 3x+ volume but gave back over half the gap by the close.
@@ -77,7 +79,7 @@ for t in tick:
     pc, op, cl, v, a = C[t].iloc[-2], O[t].iloc[-1], C[t].iloc[-1], V[t].iloc[-1], avgv[t].iloc[-1]
     if pc and a and op >= 1.05 * pc and v >= 3 * a and cl < pc + (op - pc) / 2:
         fade.append(f'!! GAP FADE {t}: opened {(op / pc - 1) * 100:+.0f}%, closed {(cl / pc - 1) * 100:+.0f}% (gave back over half the gap) on {v / a:.1f}x vol - sellers into strength, avoid')
-# DRIFT: breakouts 11-30 sessions ago that never failed (no close > 3% below breakout close) and are now 10%+ above it and above the 20-day EMA.
+# DRIFT: breakouts 11-30 sessions ago that never closed below the breakout mid and are now 10%+ above it and above the 20-day EMA.
 ema20 = C.ewm(span=20).mean().iloc[-1]
 drift = []
 for t in tick:
@@ -88,7 +90,7 @@ for t in tick:
         if not (r >= MOVE and a and v >= VOLX * a):
             continue
         bc = C[t].iloc[i]
-        held = (C[t].iloc[i + 1:] / bc - 1).min() * 100 >= FAIL
+        held = C[t].iloc[i + 1:].min() >= C[t].iloc[i - 1] + (bc - C[t].iloc[i - 1]) / 2
         up = (C[t].iloc[-1] / bc - 1) * 100
         if held and up >= 10 and C[t].iloc[-1] > ema20[t]:
             drift.append((up, f'{t} +{up:.0f}% since {C.index[i].date()} breakout (d{n - 1 - i})'))
@@ -98,7 +100,7 @@ if not AS_OF:
     w = csv.writer(f); w.writerow(['ticker', 'added'])
     for k, v in sorted(extra.items()):
       w.writerow([k, v])
-print('🔁 RETEST WATCH (breakout = +7% on 2x vol; retest = back within 3% on <=50% vol, 10 sessions)')
+print('🔁 RETEST WATCH (breakout = +7% on 2x vol; zone = breakout close to mid of the move; retest = into zone on <=50% vol, day 2-10)')
 print('date', C.index[-1].date(), '· universe', len(tick))
 for l in retest:
     print(l)
@@ -107,7 +109,7 @@ if new:
 if leg:
     print('2ND LEG:', ' · '.join(leg[:8]))
 if failed:
-    print('FAILED:', ' · '.join(failed[:8]))
+    print('REVIEW (closed below mid; decide on price action, not auto-fail):', ' · '.join(failed[:8]))
 for l in fade:
     print(l)
 if drift:
