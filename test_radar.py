@@ -2,6 +2,7 @@
 import os
 os.environ.setdefault("DISCORD_WEBHOOK", "")
 import news_radar as n
+n.load_names([(895419, "WOLF", "Wolfspeed, Inc."), (723125, "MU", "Micron Technology Inc"), (1, "TGT", "Target Corp")])
 
 YAHOO, GNEWS, WIRE, REDDIT = "feeds.finance.yahoo.com", "news.google.com", "globenewswire", "reddit.com"
 CASES = [
@@ -21,6 +22,8 @@ CASES = [
     ("IonQ Lost 25%: Near 200% Gains to Materialize According to This Wall Street Pro", YAHOO, None, False),
     ("Is Nvidia a buy right now?", YAHOO, None, False),
     ("Local bakery opens new store", YAHOO, None, False),
+    ("Micron and Wolfspeed Announce $600 Million Strategic Collaboration", YAHOO, "DEAL", True),   # Dec 19: WOLF lesson
+    ("Analysts raise price Target on chip stocks", YAHOO, None, False),
     ("Elon Musk: Tesla FSD will soon let you fall asleep at your destination", YAHOO, None, False),
 ]
 fails = 0

@@ -94,10 +94,86 @@ FEEDS = (["https://nvidianews.nvidia.com/releases.xml",
           # Dec 12: wider wire coverage (if a URL stops working the run just logs "feed error" and carries on)
           "https://feed.businesswire.com/rss/home/?rss=G1QFDERJXkJeEFtRWA==",
           "https://www.globenewswire.com/RssFeed/orgclass/1/feedTitle/GlobeNewswire%20-%20News%20about%20Public%20Companies",
-          "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=8-K&count=100&output=atom"]
+          "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=8-K&count=100&output=atom",
+          # Dec 19 (WOLF lesson): all PR Newswire releases + Newswire.com, not just tech
+          "https://www.prnewswire.com/rss/news-releases-list.rss",
+          "https://www.newswire.com/newsroom/rss/all"]
          + [f"https://feeds.finance.yahoo.com/rss/2.0/headline?s={t}&region=US&lang=en-US" for t in WATCH]
          + [f"https://www.reddit.com/r/{r}/new/.rss" for r in ["stocks", "wallstreetbets", "investing"]]
          + ["https://news.google.com/rss/search?q=" + requests.utils.quote(q + " when:1d") + "&hl=en-US&gl=US&ceid=US:en" for q in GNEWS])
+
+
+# ------------------------- SEC company list: any listed company name/CIK -> ticker -------------------------
+# Dec 19 (WOLF lesson): the radar only knew ~150 names, so "Wolfspeed" was tagged as MU only. Now every SEC-listed
+# company name is recognized. Cached in sec_tickers.json, refreshed weekly from sec.gov.
+SEC_FILE, NAME2T, CIK2T = "sec_tickers.json", {}, {}
+SUFFIX = set("inc incorporated corp corporation co company ltd limited plc holdings holding group sa nv ag se lp llc the class a b "
+             "de new trust bancorp".split())
+COMMON = set("target global american general national international united digital first smart power energy solar capital "
+             "financial health medical systems technologies technology resources partners industries services solutions "
+             "network networks enterprise enterprises advanced applied premier pacific atlantic western eastern northern southern "
+             "central america alpha beta delta gamma omega summit legacy liberty freedom pioneer frontier vision future nexus "
+             "matter matters block square match booking public select simply better genius rocket opendoor upstart realty "
+             "republic popular prudential progressive principal sprouts guess express children kraft visa ford".split())
+
+
+def _norm(name):
+    w = re.sub(r"[^a-z0-9& ]", " ", name.lower()).split()
+    while w and w[-1] in SUFFIX:
+        w.pop()
+    while w and w[0] == "the":
+        w.pop(0)
+    return " ".join(w)
+
+
+def load_names(entries=None):
+    """entries: list of (cik, ticker, title). None = load from SEC (cached weekly)."""
+    if entries is None:
+        data = None
+        try:
+            if os.path.exists(SEC_FILE) and time.time() - os.path.getmtime(SEC_FILE) < 7 * 86400:
+                data = json.load(open(SEC_FILE))
+        except Exception:
+            data = None
+        if not data:
+            try:
+                data = requests.get("https://www.sec.gov/files/company_tickers.json", headers={"User-Agent": SEC_UA}, timeout=30).json()
+                json.dump(data, open(SEC_FILE, "w"))
+            except Exception as e:
+                print("sec list error", e); data = {}
+        entries = [(int(v["cik_str"]), v["ticker"], v["title"]) for v in data.values()]
+    first = {}
+    for cik, t, title in entries:            # SEC file is roughly largest companies first: keep the first ticker per name
+        if "-" in t or not t.isalpha():
+            continue
+        CIK2T.setdefault(int(cik), t)
+        n = _norm(title)
+        if len(n) >= 4:
+            NAME2T.setdefault(n, t)
+            f = n.split()[0]
+            first.setdefault(f, set()).add(t)
+    for f, ts in first.items():               # short alias = first word, only if distinctive and unique ("wolfspeed")
+        if len(ts) == 1 and len(f) >= 6 and f not in COMMON and f not in NAME2T and f.isalpha():
+            NAME2T[f] = next(iter(ts))
+
+
+def sec_ticks(raw):
+    """Tickers of listed companies named in a headline (capitalized names only) or in an EDGAR 8-K title (CIK)."""
+    out = [CIK2T[int(c)] for c in re.findall(r"\((\d{10})\)", raw) if int(c) in CIK2T]
+    words_ = re.findall(r"[A-Z][A-Za-z0-9&.\-]*", raw)
+    for i in range(len(words_)):
+        for j in range(min(len(words_), i + 4), i, -1):
+            t = NAME2T.get(_norm(" ".join(words_[i:j])))
+            if t and t not in out:
+                out.append(t); break
+    return out
+
+
+def money_value(m):
+    if not m:
+        return 0
+    x, u = float(m.group(1)), m.group(2).lower()
+    return x * (1e9 if u in ("billion", "bn", "b") else 1e6)
 
 
 # ------------------------------------ classify one headline ------------------------------------
@@ -109,12 +185,14 @@ def classify(title, summary="", src=""):
     tick = [t for t in WATCH if (t not in AMBIG and re.search(rf"\b{t.lower()}\b", text)) or re.search(rf"\${t}\b|\(\w*:?\s?{t}\)", raw)]
     tick += [t for n, t in NAMES.items() if re.search(rf"\b{re.escape(n)}\b", text) and t not in tick]
     new = [m.upper() for m in LISTED.findall(raw) if m.upper() not in tick]
+    new += [t for t in sec_ticks(f"{title} {summary[:300]}") if t not in tick and t not in new]
     money, giant, theme = MONEY.search(raw), re.search(GIANTS, text), re.search(THEMES, text)
     deal, risk, rumor, soft = (re.search(x, text) for x in (DEAL, RISK, RUMOR, SOFT))
     srcl = f"{src} {title.rsplit(' - ', 1)[-1] if ' - ' in title else ''}".lower()
     tier = 1 if re.search(TIER1, srcl) else 2 if re.search(TIER2, srcl) else 4 if "reddit" in srcl else 3
-    if new and (deal or rumor) and not risk and (giant or theme):   # unknown company: only when tied to a big partner or a watched theme
-        tick += [f"{t}(new)" for t in new[:2]]
+    big = money_value(money) >= 5e7
+    if new and (deal or rumor) and not risk and (giant or theme or tier == 1 or big or tick):
+        tick += [t for t in new[:3]]          # Dec 19: unknown company tied to a big partner/theme, a wire release, $50M+, or a watched name
     if not (tick or giant or theme):
         return None
     if not (deal or risk or rumor or money or theme):
@@ -124,6 +202,7 @@ def classify(title, summary="", src=""):
         tier = 2                                    # aggregator headline that cites a tier-1 outlet ("report that...", "Bloomberg says")
     stage = 1 if (rumor and tier >= 3) else 2 if rumor else 3
     return dict(title=title, tick=tick, kind=kind, stage=stage, tier=tier, money=money.group(0) if money else "",
+                big=money_value(money) >= 1e8 and bool(re.search(r"\bannounc|enters? into|\bsigns?\b|agree", text)),
                 soft=bool(soft), giant=giant.group(0) if giant else "", theme=theme.group(0) if theme else "")
 
 
@@ -135,7 +214,7 @@ def is_scoop(c, n_sources):
     if c["kind"] == "THEME":
         return credible
     if c["kind"] == "DEAL":
-        return c["tier"] == 1 and bool(c["money"]) and not c["soft"] and bool(c["tick"])
+        return bool(c["tick"]) and ((c["tier"] == 1 and bool(c["money"]) and not c["soft"]) or c.get("big", False))  # $100M+ announced deal counts even if worded "collaboration"
     if c["kind"] == "RISK":
         return c["tier"] <= 2 and any(t in HOLDINGS for t in c["tick"])
     return False
@@ -242,6 +321,7 @@ def ping(ticks):
 
 
 def main():
+    load_names()
     st = {"seen": [], "posted": [], "movers": {}, "day": "", "count": 0, "heads": {}}
     try:
         st.update(json.load(open(STATE_FILE)))
