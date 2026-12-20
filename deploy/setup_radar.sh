@@ -6,15 +6,21 @@
 set -euo pipefail
 DIR=/opt/news-radar
 ENV=/etc/news-radar.env
-USER_NAME=${SUDO_USER:-ubuntu}
+USER_NAME=${SUDO_USER:-$(id -un 1000 2>/dev/null || echo ubuntu)}
 
 echo "== installing packages"
-apt-get update -qq
-DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git python3 python3-venv python3-pip >/dev/null
+if command -v apt-get >/dev/null; then          # Ubuntu / Debian
+  apt-get update -qq
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git python3 python3-venv python3-pip >/dev/null
+else                                            # Oracle Linux / RHEL (user "opc")
+  dnf install -y -q git python3.12 python3.12-pip >/dev/null 2>&1 || dnf install -y -q git python3 python3-pip >/dev/null
+  if command -v python3.12 >/dev/null; then alternatives --set python3 "$(command -v python3.12)" 2>/dev/null || ln -sf "$(command -v python3.12)" /usr/local/bin/python3; fi
+fi
 
 echo "== getting the radar code"
 if [ -d "$DIR/.git" ]; then git -C "$DIR" pull -q; else git clone -q --depth 1 https://github.com/sakoel/StockNewsWallStreetLite "$DIR"; fi
-python3 -m venv "$DIR/.venv"
+PY=$(command -v python3.12 || command -v python3)
+"$PY" -m venv "$DIR/.venv"
 "$DIR/.venv/bin/pip" install -q --upgrade pip
 "$DIR/.venv/bin/pip" install -q feedparser requests yfinance
 chown -R "$USER_NAME":"$USER_NAME" "$DIR"
