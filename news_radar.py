@@ -64,7 +64,8 @@ AMBIG = {"BE", "MU", "ANT", "FLY", "SYM", "NET", "ON", "DELL", "HOOD", "MOD",
 
 GIANTS = r"nvidia|openai|anthropic|spacex|xai|microsoft|google|alphabet|amazon|aws|meta|oracle|apple|tesla|broadcom|pentagon|department of (defense|energy|war)|nasa|space force|\barmy\b|\bnavy\b|air force|darpa|hyperscaler"
 DEAL = r"agreement|collaborat|partner|acqui|takeover|merger|buyout|contract|order|award|partnership|selected|supply deal|purchase|raises? (guidance|outlook)|approval|added to (the )?(s&p|nasdaq)|join(s)? the (s&p|nasdaq)"
-RISK = r"offering|at-the-market|dilut|going concern|guidance cut|lowers? (guidance|outlook)|delay|recall|investigation|subpoena|terminat|bankrupt|ban\b"
+RISK = (r"offering|at-the-market|dilut|going concern|guidance cut|lowers? (guidance|outlook)|delay|recall|investigation|investigates|subpoena|terminat|bankrupt|ban\b"
+        r"|collapse|explosion|fire at|outage|accident|halts? (work|construction)|paus(e|es|ed) (construction|work|development)")
 RUMOR = r"sources say|sources said|people familiar|according to (people|sources)|reportedly|\btalks\b|\bnears\b|nearing|is said to|exclusive[-:]|rumou?r|\bleak(s|ed)?\b|exploring a sale|weighs"
 SOFT = r"memorandum of understanding|\bmou\b|letter of intent|\bloi\b|collaborat|explore|pilot|permit"
 THEMES = (r"encryption (broken|cracked)|break(s|ing)? (rsa|encryption)|post-quantum|quantum.?safe|export (ban|control)|chip ban|rare earth"
@@ -73,7 +74,7 @@ THEMES = (r"encryption (broken|cracked)|break(s|ing)? (rsa|encryption)|post-quan
           # Dec 8: health/pandemic, policy, macro catalysts
           r"|new (covid )?variant|variant of concern|outbreak|pandemic|public health emergency|who (alert|declares|warns)"
           r"|rescheduling|stablecoin|crypto (bill|law)|stimulus|ceasefire|peace (deal|talks)|faa certif|robotaxi|solid.state|takeover talks")
-JUNK = (r"cramer|remembers|recalls|looks back|motley|zacks|should you|here's what i think|is it a buy|stocks? to buy|smart money|reasons to|could make you|millionaire"
+JUNK = (r"eth holdings|btc holdings|bitcoin holdings|crypto holdings|tokens\b|funding round|series [a-f] |valuation of|cramer|remembers|recalls|looks back|motley|zacks|should you|here's what i think|is it a buy|stocks? to buy|smart money|reasons to|could make you|millionaire"
         r"|pelosi|would be worth|betting big|this \$|wall street pro|top pick|\d+% (gains|upside)|price prediction|class action|deadline alert|investors (with|who)|law firm|hagens berman|securities fraud|shareholder alert|\?$")
 TIER1 = r"sec\.gov|globenewswire|prnewswire|businesswire|nvidianews|\.gov"
 TIER2 = r"reuters|bloomberg|wall street journal|wsj|cnbc|financial times|\bft\b|the information|associated press|barron"
@@ -114,7 +115,8 @@ FEEDS = (["https://nvidianews.nvidia.com/releases.xml",
 SEC_FILE, NAME2T, CIK2T = "sec_tickers.json", {}, {}
 SUFFIX = set("inc incorporated corp corporation co company ltd limited plc holdings holding group sa nv ag se lp llc the class a b "
              "de new trust bancorp".split())
-COMMON = set("target global american general national international united digital first smart power energy solar capital "
+COMMON = set("advance private immersion virginia jacobs series sports funding round placement tomorrow "
+             "target global american general national international united digital first smart power energy solar capital "
              "financial health medical systems technologies technology resources partners industries services solutions "
              "network networks enterprise enterprises advanced applied premier pacific atlantic western eastern northern southern "
              "central america alpha beta delta gamma omega summit legacy liberty freedom pioneer frontier vision future nexus "
@@ -157,20 +159,26 @@ def load_names(entries=None):
             NAME2T.setdefault(n, t)
             f = n.split()[0]
             first.setdefault(f, set()).add(t)
-    for f, ts in first.items():               # short alias = first word, only if distinctive and unique ("wolfspeed")
-        if len(ts) == 1 and len(f) >= 6 and f not in COMMON and f not in NAME2T and f.isalpha():
-            NAME2T[f] = next(iter(ts))
+    for k in list(NAME2T):                    # Dec 21: one-word company names that are ordinary words never match
+        if k in COMMON or k in ("nasdaq", "nyse", "news", "wire"):
+            del NAME2T[k]
 
 
 def sec_ticks(raw):
     """Tickers of listed companies named in a headline (capitalized names only) or in an EDGAR 8-K title (CIK)."""
     out = [CIK2T[int(c)] for c in re.findall(r"\((\d{10})\)", raw) if int(c) in CIK2T]
+    raw = re.sub(r"\((?:NASDAQ|NYSE|NYSE American|OTC\w*|TSX\w*)\s*:\s*[A-Z.]+\)", " ", raw, flags=re.I)
     words_ = re.findall(r"[A-Z][A-Za-z0-9&.\-]*", raw)
-    for i in range(len(words_)):
+    i = 0
+    while i < len(words_):
         for j in range(min(len(words_), i + 4), i, -1):
             t = NAME2T.get(_norm(" ".join(words_[i:j])))
-            if t and t not in out:
-                out.append(t); break
+            if t:
+                if t not in out:
+                    out.append(t)
+                i = j - 1
+                break
+        i += 1
     return out
 
 
@@ -190,7 +198,7 @@ def classify(title, summary="", src=""):
     tick = [t for t in WATCH if (t not in AMBIG and re.search(rf"\b{t.lower()}\b", text)) or re.search(rf"\${t}\b|\(\w*:?\s?{t}\)", raw)]
     tick += [t for n, t in NAMES.items() if re.search(rf"\b{re.escape(n)}\b", text) and t not in tick]
     new = [m.upper() for m in LISTED.findall(raw) if m.upper() not in tick]
-    new += [t for t in sec_ticks(f"{title} {summary[:300]}") if t not in tick and t not in new]
+    new += [t for t in sec_ticks(title) if t not in tick and t not in new]   # Dec 21: title only (summaries caused false tags)
     money, giant, theme = MONEY.search(raw), re.search(GIANTS, text), re.search(THEMES, text)
     deal, risk, rumor, soft = (re.search(x, text) for x in (DEAL, RISK, RUMOR, SOFT))
     srcl = f"{src} {title.rsplit(' - ', 1)[-1] if ' - ' in title else ''}".lower()

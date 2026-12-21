@@ -2,7 +2,10 @@
 import os
 os.environ.setdefault("DISCORD_WEBHOOK", "")
 import news_radar as n
-n.load_names([(895419, "WOLF", "Wolfspeed, Inc."), (723125, "MU", "Micron Technology Inc"), (1, "TGT", "Target Corp")])
+n.load_names([(895419, "WOLF", "Wolfspeed, Inc."), (723125, "MU", "Micron Technology Inc"), (1, "TGT", "Target Corp"),
+              (2, "BMNR", "Bitmine Immersion Technologies"), (3, "IMMR", "Immersion Corp"), (4, "J", "Jacobs Solutions Inc."),
+              (5, "PBAM", "Private Bancorp of America"), (6, "VABK", "Virginia National Financial Corp"), (7, "NDAQ", "Nasdaq, Inc."),
+              (8, "NESR", "National Energy Services Reunited Corp.")])
 
 YAHOO, GNEWS, WIRE, REDDIT = "feeds.finance.yahoo.com", "news.google.com", "globenewswire", "reddit.com"
 CASES = [
@@ -24,6 +27,9 @@ CASES = [
     ("Local bakery opens new store", YAHOO, None, False),
     ("Micron and Wolfspeed Announce $600 Million Strategic Collaboration", YAHOO, "DEAL", True),   # Dec 19: WOLF lesson
     ("Analysts raise price Target on chip stocks", YAHOO, None, False),
+    ("Bitmine Immersion Technologies (BMNR) Announces ETH Holdings Reach 6.1 Million Tokens", YAHOO, None, False),   # Dec 21
+    ("TMRW SPORTS ANNOUNCES SERIES B FUNDING ROUND WITH $1.2 BILLION VALUATION", YAHOO, None, False),
+    ("Nscale Investigates Partial Structural Collapse at West Virginia Data Centre Site for Anthropic", YAHOO, "RISK", False),
     ("Elon Musk: Tesla FSD will soon let you fall asleep at your destination", YAHOO, None, False),
 ]
 fails = 0
