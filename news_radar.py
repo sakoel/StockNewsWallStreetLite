@@ -73,7 +73,7 @@ THEMES = (r"encryption (broken|cracked)|break(s|ing)? (rsa|encryption)|post-quan
           # Dec 8: health/pandemic, policy, macro catalysts
           r"|new (covid )?variant|variant of concern|outbreak|pandemic|public health emergency|who (alert|declares|warns)"
           r"|rescheduling|stablecoin|crypto (bill|law)|stimulus|ceasefire|peace (deal|talks)|faa certif|robotaxi|solid.state|takeover talks")
-JUNK = (r"motley|zacks|should you|here's what i think|is it a buy|stocks? to buy|smart money|reasons to|could make you|millionaire"
+JUNK = (r"cramer|remembers|recalls|looks back|motley|zacks|should you|here's what i think|is it a buy|stocks? to buy|smart money|reasons to|could make you|millionaire"
         r"|pelosi|would be worth|betting big|this \$|wall street pro|top pick|\d+% (gains|upside)|price prediction|class action|deadline alert|investors (with|who)|law firm|hagens berman|securities fraud|shareholder alert|\?$")
 TIER1 = r"sec\.gov|globenewswire|prnewswire|businesswire|nvidianews|\.gov"
 TIER2 = r"reuters|bloomberg|wall street journal|wsj|cnbc|financial times|\bft\b|the information|associated press|barron"
@@ -200,6 +200,9 @@ def classify(title, summary="", src=""):
         tick += [t for t in new[:3]]          # Dec 19: unknown company tied to a big partner/theme, a wire release, $50M+, or a watched name
     if not (tick or giant or theme):
         return None
+    if theme and not tick and not re.search(r"stablecoin|crypto (bill|law)", theme.group(0)) and \
+            re.search(r"\b(kaspa|bitcoin|btc|ethereum|solana|xrp|token|coin|blockchain|altcoin)\b", text):
+        return None                                   # Dec 21: crypto-coin chatter is not a stock theme
     if not (deal or risk or rumor or money or theme):
         return None
     kind = "RUMOR" if rumor else "RISK" if risk and not deal else "DEAL" if deal or money else "THEME"
@@ -207,7 +210,8 @@ def classify(title, summary="", src=""):
         tier = 2                                    # aggregator headline that cites a tier-1 outlet ("report that...", "Bloomberg says")
     stage = 1 if (rumor and tier >= 3) else 2 if rumor else 3
     return dict(title=title, tick=tick, kind=kind, stage=stage, tier=tier, money=money.group(0) if money else "",
-                big=money_value(money) >= 1e8 and bool(re.search(r"\bannounc|enters? into|\bsigns?\b|agree", text)),
+                big=money_value(money) >= 1e8 and bool(re.search(r"\bannounc|enters? into|\bsigns?\b|agree", text))
+                and not re.search(r"grant|donat|pledge|scholarship|philanthrop|charit", text),
                 soft=bool(soft), giant=giant.group(0) if giant else "", theme=theme.group(0) if theme else "")
 
 
@@ -223,6 +227,50 @@ def is_scoop(c, n_sources):
     if c["kind"] == "RISK":
         return c["tier"] <= 2 and any(t in HOLDINGS for t in c["tick"])
     return False
+
+
+# ------------------------- plain-English alert text (Sako, Dec 21: "explain like I'm 5") -------------------------
+STARS = {3: "⭐⭐⭐ Strong", 2: "⭐⭐ Medium", 1: "⭐ Weak / early"}
+PLAIN = {"DEAL": "A company announced a deal{m}.", "RUMOR": "Reporters say something may happen{m}, but the company has NOT confirmed it.",
+         "THEME": "Big-picture news about **{th}**. It can move a whole group of stocks, not just one.",
+         "RISK": "Bad news for the company (like selling new shares, a delay, a probe or a lower forecast)."}
+
+
+def eli5_scoop(c, n, link):
+    k, m = c["kind"], c["money"]
+    if k == "DEAL":
+        stars = 3 if (c["stage"] == 3 and money_value(MONEY.search(m)) >= 1e8 and (c["tier"] == 1 or c.get("big"))) else 2 if (m or c["tier"] == 1) else 1
+        why = ("official and big money ($100M+)" if stars == 3 else "official, but smaller or no dollar amount" if stars == 2 else "small or vague")
+        if c["soft"] and stars < 3:
+            stars, why = min(stars, 2), why + "; early-stage wording (partnership/MOU), may not mean real money yet"
+        elif c["soft"]:
+            why += "; worded as a 'collaboration', so read how much is cash now vs later"
+    elif k == "RUMOR":
+        stars = 2 if c["stage"] == 2 else 1
+        why = "a big news outlet reports it, not confirmed yet" if stars == 2 else "unconfirmed chatter from a small source"
+    elif k == "THEME":
+        stars = 2 if (n >= 3 or c["tier"] <= 2) else 1
+        why = f"{n} sources / major outlet" if stars == 2 else "one smaller source"
+    else:
+        stars, why = 2, "warning sign for the stock"
+    tick = " ".join(f"${t}" for t in c["tick"]) or "no single stock"
+    own = "\n👜 **You own:** " + " ".join(f"${t}" for t in c["tick"] if t in HOLDINGS) if any(t in HOLDINGS for t in c["tick"]) else ""
+    emoji = {"RUMOR": "🟠", "THEME": "🟣", "DEAL": "🟢", "RISK": "🔴"}[k]
+    plain = PLAIN[k].format(m=f" worth **{m}**" if m else "", th=c["theme"] or c["giant"] or "a trend")
+    return (f"{emoji} **{k} · {tick}** · {STARS[stars] if k != 'RISK' else '⚠️ Warning'}\n"
+            f"**What happened:** {c['title'][:200]}\n**In plain words:** {plain}\n**How good:** {why}.{own}\n↳ {link}")
+
+
+def eli5_mover(t, pct, px, pace, why_text, outside=""):
+    up = pct > 0
+    known = not why_text.startswith("no headline")
+    stars = 3 if known and (pace >= 5 or abs(pct) >= 10) else 2 if known else 1
+    reason = ("big move, heavy trading, and there's news behind it" if stars == 3 else "news found, normal-ish size move" if stars == 2
+              else "no news found yet: could be an early leak, or just noise")
+    own = "\n👜 **You own this.**" if t in HOLDINGS else ""
+    return (f"{'📈' if up else '📉'} **${t} {'UP' if up else 'DOWN'} {abs(pct)}%** · ${px} · {STARS[stars]}{outside}\n"
+            f"**In plain words:** {t} is {'up' if up else 'down'} {abs(pct)}% today with {pace}x its usual trading, so big money is "
+            f"{'buying' if up else 'selling'}.\n**Why:** {why_text[:200]}\n**How good:** {reason}.{own}")
 
 
 def words(t):
@@ -416,12 +464,13 @@ def main():
         group = sorted([(t, v) for t, v in mv.items() if (v[0] > 0) == (side == "up")], key=lambda x: -abs(x[1][0]))
         if len(group) >= 3:
             names = ", ".join(f"${t} {arrow}{abs(v[0])}%" for t, v in group[:8])
-            alerts.append((30, f"{ping([t for t, _ in group])}🔥 **GROUP MOVE {arrow}** · {len(group)} watched names together: {names}\n"
+            alerts.append((30, f"{ping([t for t, _ in group])}🔥 **{len(group)} STOCKS YOU WATCH MOVED {'UP' if side == 'up' else 'DOWN'} TOGETHER** · {names}\n"
+                               f"**In plain words:** when several related stocks move at once, it's usually one theme or story lifting (or sinking) the whole group.\n"
                                f"↳ Why (top headline): {next((why(t) for t, _ in group if not why(t).startswith('no headline')), max(([v[0], v[1]] for k, v in st['heads'].items() if k.startswith('theme:')), default=[0, 'no headline found yet (check for rumors)'])[1])[:200]}\n↳ Often a theme rotation or a story still building: check for rumors",
                            None, [t for t, _ in group], side))
         else:
             for t, (pct, px, pace) in group:
-                alerts.append((10 + abs(pct) + (10 if t in HOLDINGS else 0), f"{ping([t])}{'📈' if pct > 0 else '📉'} **MOVER · ${t} {arrow}{abs(pct)}%** · ${px} · volume {pace}x normal\n↳ Why: {why(t)[:200]}",
+                alerts.append((10 + abs(pct) + (10 if t in HOLDINGS else 0), ping([t]) + eli5_mover(t, pct, px, pace, why(t)),
                                None, [t], side))
 
     # 3b) MARKET MOVER alerts: big moves in names NOT on the watch list (new themes, overreactions elsewhere)
@@ -431,7 +480,7 @@ def main():
             continue
         arrow = "▲" if pct > 0 else "▼"
         alerts.append((min(19, 8 + abs(pct) / 2),
-                       f"🌐 **MARKET MOVER · ${t} {arrow}{abs(pct)}%** · ${px} · {nm} · ${capb}B cap · volume {pace}x normal (not on watch list)\n↳ Why: {quick_headline(t)[:200]}",
+                       "🌐 " + eli5_mover(t, pct, px, pace, quick_headline(t), f" · {nm}, ${capb}B company you don't watch yet"),
                        None, [t], side))
 
     # 4) SCOOP alerts: credible early stories, posted before the stock moves
@@ -444,7 +493,7 @@ def main():
             alerts.append((5 + n + (3 - c["tier"]) + (3 if c["kind"] == "RUMOR" else 0)
                            + (15 if c["kind"] == "RUMOR" and c["stage"] == 2 else 0)
                            + (15 if any(t in HOLDINGS for t in c["tick"]) else 0),
-                           f"{ping(c['tick'])}{emoji} **{c['kind']} · {tick}** · {tag}{' · ' + extra if extra else ''}\n**{c['title'][:220]}**\n↳ {link}",
+                           ping(c['tick']) + eli5_scoop(c, n, link),
                            (w, k, c["tick"], c["title"]), None, None))
 
     # 5) post within budgets
