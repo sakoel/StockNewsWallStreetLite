@@ -822,6 +822,157 @@ def headline_watch(st, now):
     return posted
 
 
+# ------------------------- VOLUME SPIKE (Sako, Dec 22: a mover alert is fine when volume is exploding, like CYPH) -------------------------
+# Reads Yahoo's market-wide screener about once a minute, keeps the last 10 minutes of price + volume per stock, and posts the moment
+# trading runs at many times its normal speed while the price is still going the same way. Works for any US stock.
+SPIKE_DAY, SPIKE_NOW = 5.0, 2.0         # moved at least this % today, and at least this % within the last 3-10 minutes
+SPIKE_VOL, SPIKE_USD = 8.0, 5e5         # trading at this many x its normal speed, and this many dollars per 10 minutes
+SPIKE_PER_DAY, SPIKE_COINS_PER_DAY = 12, 4
+SNAP_FILE = "snap.json"
+COINS = {"BTC": (3.0, "MSTR COIN IREN"), "ETH": (4.0, "BMNR COIN"), "SOL": (5.0, "COIN"), "XRP": (5.0, "COIN"),
+         "ZEC": (7.0, "CYPH"), "XMR": (6.0, "")}            # % move inside one hour that triggers, and the stocks tied to it
+def coin_moves(closes):
+    """closes: {coin: list of 5-minute closes, oldest first}. Moves over the last hour past each coin's trigger."""
+    out = {}
+    for c, v in closes.items():
+        if len(v) >= 13:
+            pct = 100 * (v[-1] / v[-13] - 1)
+            if abs(pct) >= COINS[c][0]:
+                out[c] = (round(pct, 1), v[-1])
+    return out
+
+
+def coin_alerts(st, now):
+    import yfinance as yf
+    linked = sorted({t for _, k in COINS.values() for t in k.split()})
+    d = yf.download([c + "-USD" for c in COINS], period="1d", interval="5m", progress=False, auto_adjust=False)["Close"]
+    if d.empty or now - d.index[-1].timestamp() > 1800:
+        return []
+    mv = coin_moves({c: d[c + "-USD"].dropna().tolist() for c in COINS if c + "-USD" in d})
+    out, px = [], None
+    for c, (pct, last) in sorted(mv.items(), key=lambda x: -abs(x[1][0]) / COINS[x[0]][0]):
+        prev = st["coins"].get(c)
+        if prev and now - prev[0] < 6 * 3600 and (prev[1] > 0) == (pct > 0) or st["coin_n"] >= SPIKE_COINS_PER_DAY:
+            continue
+        st["coins"][c] = [now, pct]; st["coin_n"] += 1
+        if px is None:
+            try:
+                p = yf.download(linked, period="2d", interval="5m", prepost=True, progress=False, auto_adjust=False)["Close"]
+                q = yf.download(linked, period="5d", progress=False, auto_adjust=False)["Close"]
+                today = p.index[-1].tz_convert("America/New_York").date()
+                px = {}
+                for t in linked:
+                    base = q[t].dropna(); base = base[[x.date() < today for x in base.index]]
+                    px[t] = (float(p[t].dropna().iloc[-1]), 100 * (float(p[t].dropna().iloc[-1]) / float(base.iloc[-1]) - 1))
+            except Exception:
+                px = {}
+        ties = COINS[c][1].split()
+        stocks = " · ".join(f"${t}" + (f" ${px[t][0]:.2f} ({px[t][1]:+.1f}% today)" if t in px else "") for t in ties) or "no US stock I track"
+        head = next((h for h in sorted(st["hl"], key=lambda h: -h["pub"]) if c in h["named"]), None)
+        out.append(f"🪙 **{c} {'UP' if pct > 0 else 'DOWN'} {abs(pct)}% IN ONE HOUR** · ${last:,.2f}\n**Stocks tied to it:** {stocks}\n"
+                   f"**Why:** {head["title"] if head and now - head["pub"] < 6 * 3600 else 'no headline yet. The price moved first; I post the headline when it shows up.'}\n"
+                   f"**Careful:** fast coin moves often give a lot back.")
+    return out
+
+
+def find_spikes(quotes, snap, now):
+    """quotes: today's screener rows. snap: {ticker: [[time, price, volume], ...]}, updated in place. Returns the stocks spiking right now."""
+    out = {}
+    for x in quotes:
+        t, px, vol = x["symbol"], x.get("regularMarketPrice"), x.get("regularMarketVolume")
+        avg, chg = x.get("averageDailyVolume3Month"), x.get("regularMarketChangePercent")
+        if not (px and vol and avg and chg):
+            continue
+        h = [r for r in snap.get(t, []) if now - r[0] <= 630]
+        if h:
+            t0, p0, v0 = h[0]; mins = (now - t0) / 60
+            w = 100 * (px / p0 - 1)
+            speed = (vol - v0) / (avg / 390 * mins) if mins else 0
+            if mins >= 2.9 and abs(chg) >= SPIKE_DAY and abs(w) >= SPIKE_NOW and (w > 0) == (chg > 0) and speed >= SPIKE_VOL and (vol - v0) * px >= SPIKE_USD * mins / 10:
+                out[t] = dict(pct=round(chg, 1), now=round(w, 1), mins=round(mins), speed=round(speed), px=px, cap=x.get("marketCap") or 0, name=x.get("shortName") or t)
+        snap[t] = (h + [[now, px, vol]])[-12:]
+    return out
+
+
+def own_headline(st, t, name, now):
+    """Newest fresh headline that names the stock: from the live list first, then from its own Yahoo feed."""
+    for h in sorted(st["hl"], key=lambda h: -h["pub"]):
+        if t in h["named"] and now - h["pub"] < 14 * 3600:
+            return h["title"], h["link"]
+    try:
+        f = feedparser.parse(requests.get(f"https://feeds.finance.yahoo.com/rss/2.0/headline?s={t}&region=US&lang=en-US",
+                                          headers={"User-Agent": "Mozilla/5.0 news-radar"}, timeout=15).content)
+        for e in f.entries[:15]:
+            if fresh(e, now, 14) and names_company(e.get("title", ""), t, name) and not re.search(JUNK, e["title"].lower().strip()):
+                hl_note(st, e["title"], e.get("link", ""), calendar.timegm(e.get("published_parsed") or e.get("updated_parsed")), "yahoo", now, about=t)
+                return e["title"], e.get("link", "")
+    except Exception:
+        pass
+    return None
+
+
+def volume_spikes(st, now):
+    import yfinance as yf
+    et = dt.datetime.fromtimestamp(now, dt.timezone(dt.timedelta(hours=-5)))
+    if et.weekday() >= 5 or not (9, 36) <= (et.hour, et.minute) <= (15, 59):
+        return 0
+    try:
+        snap = json.load(open(SNAP_FILE))
+    except Exception:
+        snap = {}
+    q, quotes = yf.EquityQuery, []
+    for op, v in (("gt", 3.0), ("lt", -3.0)):
+        r = yf.screen(q("and", [q(op, ["percentchange", v]), q("eq", ["region", "us"]), q("gte", ["intradaymarketcap", HL_MIN_CAP]),
+                                q("gte", ["intradayprice", 1]), q("gt", ["dayvolume", 200000])]), sortField="percentchange", sortAsc=op == "lt", size=250)
+        quotes += [x for x in r["quotes"] if x["symbol"].isalpha()
+                   and dt.datetime.fromtimestamp(x.get("regularMarketTime") or 0, et.tzinfo).date() == et.date()]
+    hits = find_spikes(quotes, snap, now)
+    json.dump({t: v for t, v in snap.items() if now - v[-1][0] < 900}, open(SNAP_FILE, "w"))
+    n = 0
+    for t, h in sorted(hits.items(), key=lambda x: (x[0] not in HOLDINGS, -x[1]["speed"])):
+        if t in st["spiked"] or (st["spike_n"] >= SPIKE_PER_DAY and t not in HOLDINGS):
+            continue
+        st["spiked"].append(t); st["spike_n"] += t not in HOLDINGS; n += 1
+        news = own_headline(st, t, h["name"], now)
+        if not news:
+            st["want"][t] = [now, h["name"], h["pct"]]
+        up = h["pct"] > 0
+        send(ping([t]) + f"⚡ **VOLUME SPIKE · ${t} {'UP' if up else 'DOWN'} {abs(h['pct'])}%** · ${h['px']:,.2f} · {h['name']}, ${h['cap'] / 1e9:.2f}B\n"
+             f"Trading at **{h['speed']}x its normal speed**, {h['now']:+.1f}% in the last {h['mins']} minutes." + (" 👜 **You own this.**" if t in HOLDINGS else "")
+             + (f"\n**Headline:** {news[0][:200]}\n↳ {news[1]}" if news else "\n**Headline:** none yet. I keep checking for an hour and post it if it shows up.")
+             + "\n_Unverified auto-alert. Research only._")
+    return n
+
+
+def late_headlines(st, now):
+    """A spike that had no headline: keep looking for an hour, then tell him what it was."""
+    for t, (t0, name, pct) in list(st["want"].items()):
+        if now - t0 > 3600:
+            del st["want"][t]; continue
+        news = own_headline(st, t, name, now)
+        if news:
+            del st["want"][t]
+            st["hl_done"][t] = [now, pct]
+            send(ping([t]) + f"📰 **Found the headline for ${t}** (spiked {round((now - t0) / 60)} min ago, {pct:+}% then)\n**{news[0][:200]}**\n↳ {news[1]}\n_Unverified auto-alert. Research only._")
+
+
+def spike_watch(st, now):
+    for part, job in (("spike", lambda: volume_spikes(st, now)), ("late headline", lambda: late_headlines(st, now) if st["want"] and now - st.get("want_t", 0) >= 120 else None)):
+        try:
+            job()
+            if part == "late headline" and now - st.get("want_t", 0) >= 120:
+                st["want_t"] = now
+        except Exception as e:
+            print(part, "error", str(e)[:160])
+    if now - st.get("coin_t", 0) >= 110:
+        st["coin_t"] = now
+        try:
+            for x in coin_alerts(st, now):
+                send(x + "\n_Unverified auto-alert. Research only._")
+        except Exception as e:
+            print("coin error", str(e)[:160])
+
+
 def send(text):
     if WEBHOOK:
         requests.post(WEBHOOK, json={"content": text[:1990], "username": "News Radar",
@@ -848,10 +999,11 @@ def main():
     if st["day"] != today:
         st.update(day=today, count=0, night=0, news=0, moves=0, movers={}, vip={})
     if st.get("lab_day") != today:
-        st.update(lab_day=today, ai_n=0, hl_n=0, hunt_n=0)
-    for k0, v0 in (("ai_hits", {}), ("gh", {}), ("hl", []), ("hl_done", {}), ("hl_n", 0), ("hunt_n", 0), ("hunted", {}), ("buzz", {}), ("lex", {}), ("looked", {}), ("night", 0), ("news", 0), ("moves", 0), ("vip", {})):
+        st.update(lab_day=today, coin_n=0, spike_n=0, spiked=[], want={}, ai_n=0, hl_n=0, hunt_n=0)
+    for k0, v0 in (("ai_hits", {}), ("gh", {}), ("hl", []), ("hl_done", {}), ("coins", {}), ("coin_n", 0), ("spike_n", 0), ("spiked", []), ("want", {}), ("hl_n", 0), ("hunt_n", 0), ("hunted", {}), ("buzz", {}), ("lex", {}), ("looked", {}), ("night", 0), ("news", 0), ("moves", 0), ("vip", {})):
         st.setdefault(k0, v0)
     st["posted"] = [p for p in st["posted"] if now - p["t"] < 24 * 3600]
+    spike_watch(st, now)                           # first, before the feeds: speed matters most here
     slow = now - st.get("slow_t", 0) >= SLOW_EVERY
     if slow:
         st["slow_t"] = now
@@ -968,5 +1120,18 @@ def main():
     print(f"stories {len(stories)} alerts {len(alerts)} posted {min(len(alerts), max(0, room))}")
 
 
+def second_look():
+    """The server starts a run about every minute. Checking spikes once more in between keeps the gap near 40 seconds."""
+    et = dt.datetime.now(dt.timezone(dt.timedelta(hours=-5)))
+    if not SLOW_EVERY or et.weekday() >= 5 or not (9, 36) <= (et.hour, et.minute) <= (15, 59):
+        return
+    time.sleep(30)
+    st = json.load(open(STATE_FILE))
+    if "spiked" in st:
+        spike_watch(st, time.time())
+        json.dump(st, open(STATE_FILE, "w"))
+
+
 if __name__ == "__main__":
     main()
+    second_look()

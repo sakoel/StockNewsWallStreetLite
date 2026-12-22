@@ -112,6 +112,20 @@ CHECKS += [
     ("unknown stock's headline must name it", n.names_company("Cypherpunk shares jump as Zcash rallies", "CYPH", "Cypherpunk Technologies Inc.") and not n.names_company("3 stocks moving today", "CYPH", "Cypherpunk Technologies Inc.")),
     ("weekend headline waits for Monday 4:00", n.closed_until(1798372800) > 1798372800),
 ]
+# Dec 22 CYPH, minute by minute as the screener would show it (15:07-15:12 ET, average volume 1.0M a day)
+_q = lambda px, vol: [dict(symbol="CYPH", regularMarketPrice=px, regularMarketVolume=vol, averageDailyVolume3Month=1.0e6, regularMarketChangePercent=100 * (px / 9.32 - 1), marketCap=161e6, shortName="Cypherpunk")]
+def _run(rows):
+    sn, hit = {}, []
+    for i, (px, vol) in enumerate(rows):
+        hit += [i] if n.find_spikes(_q(px, vol), sn, 1000 + 60 * i) else []
+    return hit
+ZEC = [599.8, 599, 598.5, 598, 599, 600, 601.4, 602, 601, 601.4, 602.0, 635.5, 657.7]
+CHECKS += [
+    ("CYPH volume spike fires within 3 minutes", _run([(9.62, 1.00e6), (9.70, 1.04e6), (9.78, 1.09e6), (9.90, 1.15e6)]) == [3]),
+    ("same price move on normal volume does not", not _run([(9.62, 1.00e6), (9.70, 1.003e6), (9.78, 1.005e6), (9.90, 1.008e6)])),
+    ("heavy volume but fading price does not", not _run([(10.4, 1.00e6), (10.2, 1.04e6), (10.0, 1.09e6), (9.90, 1.15e6)])),
+    ("ZEC jump fires at 14:55", list(n.coin_moves({"ZEC": ZEC})) == ["ZEC"]),
+]
 for name, ok in CHECKS:
     fails += not ok
     print("OK  " if ok else "FAIL", "check:", name)
