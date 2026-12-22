@@ -161,7 +161,7 @@ n.ticker_facts = _tf
 CHECKS += [
     ("description drops the dateline and legal text", _g.startswith("Astera Labs today said") and "forward" not in _g and "March" in _g),
     ("card has ticker, headline link, description, company, details and our read", all(x in _card["description"] for x in ("ALAB", "](https://x.y/z)", "What's happening", "Makes chips")) and [f["name"] for f in _card["fields"]] == ["ALAB details", "Our read"]),
-    ("card ends with a working Ask Claude link that never says what he owns", _card["description"].endswith(")**") and "claude.ai/new?q=News%20alert%20on%20ALAB" in _card["description"] and " " not in n.ask_claude(dict(ticks=["NVDA"], title="A (b) c", src="📰 News", link="https://x.y")) and "own" not in n.ask_claude(dict(ticks=["NVDA"], title="A", src="📰 News", link="https://x.y")).lower()),
+    ("card ends with a Claude chat link that points to the RUNBOOK and that never says what he owns", _card["description"].endswith(")**") and "claude.ai/new?q=News%20alert%20on%20ALAB" in _card["description"] and "[Claude chat](" in _card["description"] and "RUNBOOK" in _card["description"] and " " not in n.ask_claude(dict(ticks=["NVDA"], title="A (b) c", src="📰 News", link="https://x.y")) and "own" not in n.ask_claude(dict(ticks=["NVDA"], title="A", src="📰 News", link="https://x.y")).lower()),
     ("card stays inside Discord's limit", len(n.build_card(dict(ticks=[], title="t(" * 200, link="https://x.y/" + "z" * 180, summ="word " * 900, src="📰 News", tag="X", color=1))["description"]) < 4096),
     ("card says where it came from", _card["author"]["name"] == "📄 Press release · DEAL · 17:00 ET, 2 min ago"),
 ]

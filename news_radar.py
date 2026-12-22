@@ -1349,7 +1349,8 @@ def ticker_facts(t):
 def ask_claude(d):
     """Link that opens a new Claude chat with a question about this alert typed in. Never mentions what Sako owns: links can end up in logs."""
     q = (f"News alert on {', '.join(d['ticks'][:4]) or 'the market'}: \"{re.sub(r'[*_`]', '', d['title'])[:180]}\" ({d['src'][2:].strip()}). "
-         "Explain it like I'm 5: what happened, how good or bad is it for the stock, is it already priced in, and what should I watch next? Check the latest news and price first. Research only.")
+         "Explain it like I'm 5: what happened, how good or bad is it for the stock, is it already priced in, and what should I watch next? Check the latest news and price first. "
+         "Before answering, read my Google Doc \"Market System RUNBOOK (scheduled runs)\" for my rules and setups, and say if this fits any of them. Keep it short. Research only.")
     if not re.search(r"news\.google|yahoo\.com/quote", d["link"]) and len(d["link"]) < 200:
         q += f" Source: {d['link']}"
     return "https://claude.ai/new?q=" + requests.utils.quote(q, safe="")
@@ -1373,7 +1374,7 @@ def build_card(d):
         body += f"\n\n**Who they are**\n{about}"
     if any(t in HOLDINGS for t in ticks) and not d.get("group"):
         body += "\n\n👜 **You own " + ", ".join(t for t in ticks if t in HOLDINGS) + "**"
-    body = body[:2600] + f"\n\n💬 **[Ask Claude about this]({ask_claude(d)})**"
+    body = body[:2600] + f"\n\n💬 **[Claude chat]({ask_claude(d)})**"
     fields = [dict(name=n, value=v[:1000], inline=True) for n, v in d.get("extra", [])]
     if facts:
         fields.append(dict(name=f"{ticks[0]} details", value="\n".join("> " + r for r in facts), inline=True))
