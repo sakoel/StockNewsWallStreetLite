@@ -92,6 +92,24 @@ CHECKS += [
     ("used-up news budget does not block price moves", len(n.pick_alerts([_a(15, "move")], _st(count=8, news=8), True, False)) == 1),
     ("vip text fits Discord", len(n.vip_text({t: (-12.3, 1234.56, 10.1) for t in n.VIP}, lambda t: "x" * 300)) < 1900),
 ]
+# Dec 22: Anthropic's crypto notes -> Zcash +30%, CYPH. Real headlines and real 5-minute ZEC prices (14:00-14:55 ET).
+_sec = lambda t: (n.ai_lab(t) or [None])[0]
+ZEC = [599.8, 599, 598.5, 598, 599, 600, 601.4, 602, 601, 601.4, 602.0, 635.5, 657.7]
+_h = dict(ai_hits={}, coin_heads={}, ai_n=0)
+n.note_ai(_h, "Zcash Price Rallies 17% After Anthropic Praises Its Cryptographic Design - BeInCrypto", "l", "x", 1000)
+one = n.ai_alerts(_h, 1000, "d")
+n.note_ai(_h, "Zcash surges 25%, bitcoin edges higher after Anthropic publishes post-quantum research notes - The Block", "l", "x", 1060)
+two = n.ai_alerts(_h, 1060, "d"); three = n.ai_alerts(_h, 1120, "d")
+CHECKS += [
+    ("Zcash headline tagged", _sec("Zcash surges 25%, bitcoin edges higher after Anthropic publishes post-quantum research notes") == "Zcash / privacy coins"),
+    ("Bitcoin headline tagged", _sec("Bitcoin rallies after Anthropic puts Claude research on GitHub") == "crypto"),
+    ("plain Anthropic stock story ignored", _sec("Why Anthropic Stock Just Dropped Again") is None),
+    ("other lab news without a sector ignored", _sec("Anthropic releases Claude Opus 5.6") is None),
+    ("3D tool tagged", _sec("Anthropic launches Claude 3D Builds") == "design / 3D"),
+    ("one small source waits, second source posts once", (len(one), len(two), len(three)) == (0, 1, 0) and "$CYPH" in two[0]),
+    ("ZEC jump fires at 14:55", list(n.coin_moves({"ZEC": ZEC})) == ["ZEC"]),
+    ("quiet ZEC does not", not n.coin_moves({"ZEC": ZEC[:12] + [612]})),
+]
 for name, ok in CHECKS:
     fails += not ok
     print("OK  " if ok else "FAIL", "check:", name)

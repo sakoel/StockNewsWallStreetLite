@@ -8,6 +8,7 @@ Two alert types, everything else is archived quietly:
 All tuning lives in SETTINGS. Run test_radar.py before changing anything.
 """
 import os, re, json, csv, hashlib, time, datetime as dt
+import calendar
 import feedparser, requests, warnings
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 
@@ -52,7 +53,9 @@ BASKET = ("MRVL LITE COHR CBRS ANT ASTS FLY OKLO SYM LEU FRMI BE FCEL TSLA SPCX 
           "HLI PJT LAZ FCN MC EVR ARCC OBDC CNQ SU CVE YOU MITK XYL ECL VLTO NI XEL UTI LINC "
           "AAL UAL DAL JBLU ALK ULCC BKNG EXPE TZOO RFIL MRAM DMRC AUID IDN "
           # Dec 22: paper / offline-records theme (second-order names of the cyberattack wave), $2B+ only
-          "IRM HPQ PBI").split()
+          "IRM HPQ PBI "
+          # Dec 22: coin-linked stocks (ZEC, ETH)
+          "CYPH BMNR").split()
 BIG = "ANT MSFT AMZN TSLA SPCX AVGO TSM MU AMD ORCL INTC PANW CRWD".split()   # market-moving names: always alert on 5%+
 VIP = HOLDINGS + BIG
 WATCH = HOLDINGS + BASKET
@@ -103,6 +106,9 @@ GNEWS = ['"sources say" (acquisition OR merger OR deal OR stake)', '"people fami
          '"in talks" (AI OR chips OR "data center" OR nuclear OR satellite)', 'exclusive Reuters technology', 'Bloomberg "is said to"',
          'post-quantum OR "quantum-safe" OR "encryption broken"', 'NSA OR CISA advisory', 'Pentagon contract award AI OR space OR drone',
          'DOE OR NRC nuclear award OR approval', '"added to S&P 500" OR "join the S&P 500" OR "Nasdaq-100"', 'export ban chips China',
+         # Dec 22 (Anthropic crypto notes -> Zcash +30%, CYPH +16%): what the AI labs publish, and coin news
+         'Anthropic (publishes OR research OR launches OR releases OR finds)', 'OpenAI (publishes OR research OR launches OR releases OR finds)',
+         'Zcash OR "privacy coin" OR "bitcoin jumps" OR "bitcoin plunges"',
          'cyberattacks companies (WSJ OR Reuters OR Bloomberg OR CNBC)']   # Dec 22: the WSJ "printing records on paper" miss
 # =============================================================================================
 
@@ -120,7 +126,9 @@ FEEDS = (["https://nvidianews.nvidia.com/releases.xml",
           "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=8-K&count=100&output=atom",
           # Dec 19 (WOLF lesson): all PR Newswire releases + Newswire.com, not just tech
           "https://www.prnewswire.com/rss/news-releases-list.rss",
-          "https://www.newswire.com/newsroom/rss/all"]
+          "https://www.newswire.com/newsroom/rss/all",
+          "https://www.coindesk.com/arc/outboundfeeds/rss/", "https://www.theblock.co/rss.xml",
+          "https://cointelegraph.com/rss", "https://decrypt.co/feed"]
          + [f"https://feeds.finance.yahoo.com/rss/2.0/headline?s={t}&region=US&lang=en-US" for t in WATCH]
          + [f"https://www.reddit.com/r/{r}/new/.rss" for r in ["stocks", "wallstreetbets", "investing"]]
          + ["https://news.google.com/rss/search?q=" + requests.utils.quote(q + " when:1d") + "&hl=en-US&gl=US&ceid=US:en" for q in GNEWS])
@@ -573,6 +581,158 @@ def quick_headline(t):
 
 
 # ------------------------------------------- output -------------------------------------------
+# ------------------------- AI LAB + CRYPTO WATCH (Dec 22: the Zcash / CYPH miss) -------------------------
+# A) an AI lab publishes/launches something that touches a sector -> name the stocks and coins it could move.
+# B) a big coin jumps or drops fast -> price first, headline second. Runs 24/7.
+# C) a lab puts a new public project on GitHub in one of those areas (often hours before the news sites).
+AI_MAX_PER_DAY, COIN_MAX_PER_DAY = 5, 5
+LABS = r"\b(anthropic|claude|openai|chatgpt|deepmind)\b"
+AI_ACT = (r"\b(publish\w*|research\w*|releas\w*|launch\w*|unveil\w*|introduc\w*|debut\w*|finds?|found|proves?|breaks?|cracks?|solves?|"
+          r"discover\w*|prais\w*|warns?|flags?|notes?|study|paper|new tool|after)\b")
+SECTORS = [("Zcash / privacy coins", r"zcash|\bzec\b|privacy coin", "ZEC CYPH"),
+           ("crypto", r"bitcoin|\bbtc\b|ethereum|\bcrypto(currenc\w+)?\b|blockchain|stablecoin", "BTC ETH MSTR COIN BMNR CYPH"),
+           ("encryption / quantum", r"cryptograph\w*|encryption|post-quantum|quantum", "LAES ARQQ BTQ QUBT IONQ"),
+           ("cybersecurity", r"cyber\w*|security (tool|flaw|hole|product|scanner)\w*|vulnerabilit\w+|zero-day\w*|malware", "CRWD PANW ZS QLYS TENB RPD"),
+           ("design / 3D", r"\bdesign (tool|app|software)|\b3d\b|\bcad\b|figma|photoshop", "ADBE FIG ADSK"),
+           ("legal", r"\blegal\b|law firms?|lawyers?", "TRI"),
+           ("tax / accounting", r"\btax(es)?\b|accounting|bookkeep\w+", "INTU HRB"),
+           ("financial data", r"financial (data|analysts?)|wall street analysts?|bankers", "SPGI FDS MSCI"),
+           ("drug discovery", r"drug discovery|protein|biolog\w+|drugmakers?", "RXRX SDGR"),
+           ("education", r"tutor\w*|homework|language learning|education", "DUOL CHGG"),
+           ("travel", r"travel (agent|booking)|book (flights|hotels)", "BKNG EXPE"),
+           ("business software", r"\bsaas\b|enterprise software|software stocks|customer service|call cent\w+", "CRM NOW ADBE")]
+COINS = {"BTC": (3.0, "MSTR COIN IREN"), "ETH": (4.0, "BMNR COIN"), "SOL": (5.0, "COIN"), "XRP": (5.0, "COIN"),
+         "ZEC": (7.0, "CYPH"), "XMR": (6.0, "")}            # % move inside one hour that triggers, and the stocks tied to it
+COIN_NAMES = {"BTC": r"bitcoin|\bbtc\b", "ETH": r"ethereum|\bether\b|\beth\b", "SOL": r"solana", "XRP": r"\bxrp\b", "ZEC": r"zcash|\bzec\b", "XMR": r"monero|\bxmr\b"}
+GH_ORGS = ["anthropics", "openai", "google-deepmind"]
+
+
+def sector_of(text):
+    return next(((n, k.split()) for n, rx, k in SECTORS if re.search(rx, text.lower())), None)
+
+
+def ai_lab(title):
+    """(sector, tickers) when a headline says an AI lab did something that touches a sector, else None."""
+    t = title.lower()
+    if not re.search(LABS, t) or not re.search(AI_ACT, t) or re.search(r"should you|stocks? to buy|is it a buy|lawsuit|sues?\b|ipo\b|valuation", t):
+        return None
+    return sector_of(t)
+
+
+def fresh(e, now, hours=3):
+    p = e.get("published_parsed") or e.get("updated_parsed")
+    return bool(p) and -600 < now - calendar.timegm(p) < hours * 3600
+
+
+def note_ai(st, title, link, srcl, now):
+    """Remember AI-lab and coin headlines; the posting decision is made once per run in ai_alerts()."""
+    for c, rx in COIN_NAMES.items():
+        if re.search(rx, title.lower()):
+            st["coin_heads"][c] = [now, title[:160]]
+    hit = ai_lab(title)
+    if hit:
+        src = title.rsplit(" - ", 1)[1].lower() if " - " in title else re.sub(r"https?://(www\.)?([^/]+).*", r"\2", srcl)
+        h = st["ai_hits"].setdefault(hit[0], dict(t=now, title=title, link=link, src=[], ticks=hit[1], done=False))
+        if src not in h["src"]:
+            h["src"].append(src)
+
+
+def ai_alerts(st, now, today):
+    st["ai_hits"] = {k: v for k, v in st["ai_hits"].items() if now - v["t"] < 12 * 3600}      # one alert per sector per 12h
+    out = []
+    for sec, h in st["ai_hits"].items():
+        strong = len(h["src"]) >= 2 or re.search(TIER2, " ".join(h["src"]))
+        if h["done"] or not strong or st["ai_n"] >= AI_MAX_PER_DAY:
+            continue
+        h["done"] = True; st["ai_n"] += 1
+        out.append(f"🤖 **AI LAB NEWS · {sec}** · {len(h['src'])} source{'s' if len(h['src']) > 1 else ''}\n**What happened:** {h['title'][:200]}\n"
+                   f"**In plain words:** a big AI company did something in this area. Stocks and coins tied to it can jump or drop within minutes.\n"
+                   f"**Tied to it:** {' '.join('$' + t for t in h['ticks'])}\n↳ {h['link']}")
+    return out
+
+
+def coin_moves(closes):
+    """closes: {coin: list of 5-minute closes, oldest first}. Moves over the last hour past each coin's trigger."""
+    out = {}
+    for c, v in closes.items():
+        if len(v) >= 13:
+            pct = 100 * (v[-1] / v[-13] - 1)
+            if abs(pct) >= COINS[c][0]:
+                out[c] = (round(pct, 1), v[-1])
+    return out
+
+
+def coin_alerts(st, now):
+    import yfinance as yf
+    linked = sorted({t for _, k in COINS.values() for t in k.split()})
+    d = yf.download([c + "-USD" for c in COINS], period="1d", interval="5m", progress=False, auto_adjust=False)["Close"]
+    if d.empty or now - d.index[-1].timestamp() > 1800:
+        return []
+    mv = coin_moves({c: d[c + "-USD"].dropna().tolist() for c in COINS if c + "-USD" in d})
+    out, px = [], None
+    for c, (pct, last) in sorted(mv.items(), key=lambda x: -abs(x[1][0]) / COINS[x[0]][0]):
+        prev = st["coins"].get(c)
+        if prev and now - prev[0] < 6 * 3600 and (prev[1] > 0) == (pct > 0) or st["coin_n"] >= COIN_MAX_PER_DAY:
+            continue
+        st["coins"][c] = [now, pct]; st["coin_n"] += 1
+        if px is None:
+            try:
+                p = yf.download(linked, period="2d", interval="5m", prepost=True, progress=False, auto_adjust=False)["Close"]
+                q = yf.download(linked, period="5d", progress=False, auto_adjust=False)["Close"]
+                today = p.index[-1].tz_convert("America/New_York").date()
+                px = {}
+                for t in linked:
+                    base = q[t].dropna(); base = base[[x.date() < today for x in base.index]]
+                    px[t] = (float(p[t].dropna().iloc[-1]), 100 * (float(p[t].dropna().iloc[-1]) / float(base.iloc[-1]) - 1))
+            except Exception:
+                px = {}
+        ties = COINS[c][1].split()
+        stocks = " · ".join(f"${t}" + (f" ${px[t][0]:.2f} ({px[t][1]:+.1f}% today)" if t in px else "") for t in ties) or "no US stock I track"
+        head = st["coin_heads"].get(c)
+        out.append(f"🪙 **{c} {'UP' if pct > 0 else 'DOWN'} {abs(pct)}% IN ONE HOUR** · ${last:,.2f}\n**Stocks tied to it:** {stocks}\n"
+                   f"**Why:** {head[1] if head and now - head[0] < 6 * 3600 else 'no headline found yet. Price moved first.'}\n"
+                   f"**Careful:** fast coin moves often give a lot back.")
+    return out
+
+
+def github_alerts(st, now):
+    out = []
+    for org in GH_ORGS:
+        r = requests.get(f"https://api.github.com/orgs/{org}/repos?sort=pushed&per_page=100", headers={"User-Agent": "news-radar"}, timeout=15)
+        if r.status_code != 200:
+            print("github", org, r.status_code); continue
+        repos, known = r.json(), st["gh"].get(org)
+        for x in repos if known is not None else []:                       # first look only builds memory
+            age = now - calendar.timegm(time.strptime(x["created_at"], "%Y-%m-%dT%H:%M:%SZ"))
+            sec = sector_of(f"{x['name'].replace('-', ' ').replace('_', ' ')} {x.get('description') or ''}")
+            if x["id"] not in known and not x.get("fork") and age < 60 * 86400 and sec:
+                out.append(f"🧪 **{org.upper()} PUBLISHED SOMETHING NEW · {sec[0]}**\n**What:** {x['name']}: {(x.get('description') or 'no description')[:200]}\n"
+                           f"**In plain words:** an AI lab just made a project public. News sites may not have it yet.\n"
+                           f"**Tied to it:** {' '.join('$' + t for t in sec[1])}\n↳ {x['html_url']}")
+        st["gh"][org] = sorted(set(known or []) | {x["id"] for x in repos})
+    return out
+
+
+def lab_and_coin_watch(st, now, today):
+    """Own small budgets; every part can fail alone without stopping the news alerts."""
+    posts = ai_alerts(st, now, today)
+    if now - st.get("coin_t", 0) >= 240:
+        st["coin_t"] = now
+        try:
+            posts += coin_alerts(st, now)
+        except Exception as e:
+            print("coin error", str(e)[:120])
+    if now - st.get("gh_t", 0) >= 600:
+        st["gh_t"] = now
+        try:
+            posts += github_alerts(st, now)
+        except Exception as e:
+            print("github error", str(e)[:120])
+    for x in posts:
+        send(x + "\n_Unverified auto-alert. Research only._")
+    return len(posts)
+
+
 def send(text):
     if WEBHOOK:
         requests.post(WEBHOOK, json={"content": text[:1990], "username": "News Radar",
@@ -598,7 +758,9 @@ def main():
     seen_order = list(st["seen"])                  # oldest first; new keys are appended so the cap drops the OLDEST
     if st["day"] != today:
         st.update(day=today, count=0, night=0, news=0, moves=0, movers={}, vip={})
-    for k0, v0 in (("night", 0), ("news", 0), ("moves", 0), ("vip", {})):
+    if st.get("lab_day") != today:
+        st.update(lab_day=today, ai_n=0, coin_n=0)
+    for k0, v0 in (("ai_hits", {}), ("coin_heads", {}), ("coins", {}), ("gh", {}), ("night", 0), ("news", 0), ("moves", 0), ("vip", {})):
         st.setdefault(k0, v0)
     st["posted"] = [p for p in st["posted"] if now - p["t"] < 24 * 3600]
     slow = now - st.get("slow_t", 0) >= SLOW_EVERY
@@ -620,6 +782,8 @@ def main():
             if key in seen:
                 continue
             seen.add(key); seen_order.append(key)
+            if fresh(e, now):
+                note_ai(st, e.get("title", ""), e.get("link", ""), url, now)
             c = classify(e.get("title", ""), re.sub("<[^>]+>", " ", e.get("summary", "")), url)
             if not c:
                 continue
@@ -730,6 +894,11 @@ def main():
         if story:
             w, k, tick, title = story
             st["posted"].append({"t": now, "w": sorted(w), "k": list(k), "tick": tick, "title": title})
+    # 5b) AI LAB + CRYPTO WATCH (own budget)
+    try:
+        lab_and_coin_watch(st, now, today)
+    except Exception as e:
+        print("lab/coin error", str(e)[:120])
     # 6) SQUEEZE WATCH (own budget). A failure here must never stop the news alerts.
     if slow:
         try:
