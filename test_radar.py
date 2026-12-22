@@ -30,6 +30,8 @@ CASES = [
     ("Bitmine Immersion Technologies (BMNR) Announces ETH Holdings Reach 6.1 Million Tokens", YAHOO, None, False),   # Dec 21
     ("TMRW SPORTS ANNOUNCES SERIES B FUNDING ROUND WITH $1.2 BILLION VALUATION", YAHOO, None, False),
     ("Nscale Investigates Partial Structural Collapse at West Virginia Data Centre Site for Anthropic", YAHOO, "RISK", False),
+    ("Cyberattacks Are Suddenly Everywhere, and CEOs Are Printing Records on Paper - WSJ", GNEWS, "THEME", True),   # Dec 22 miss
+    ("Iron Mountain (NYSE: IRM) wins $300 million federal records contract", WIRE, "DEAL", True),
     ("Elon Musk: Tesla FSD will soon let you fall asleep at your destination", YAHOO, None, False),
 ]
 fails = 0
@@ -55,5 +57,29 @@ for t in T:
 ok = [g[2] for g in groups] == [5, 1]
 fails += not ok
 print("OK  " if ok else "FAIL", f"story grouping -> {[g[2] for g in groups]} (want [5, 1])")
-print(f"\n{len(CASES) + 1 - fails}/{len(CASES) + 1} passed")
+# squeeze watch: Dec 21 XRX numbers must fire at 12:10 ET; weak volume, tiny cap, watched and skipped names must not
+XQ = dict(symbol="XRX", quoteType="EQUITY", regularMarketPrice=0.95, regularMarketChangePercent=26.7, regularMarketVolume=10.4e6,
+          averageDailyVolume3Month=8.02e6, marketCap=134e6, regularMarketDayHigh=1.02, shortName="Xerox Holdings")
+import pandas as pd
+days = pd.to_datetime(["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24"]).tz_localize("America/New_York")
+daily = pd.DataFrame({"Close": [1.07, 1.0, 0.9, 0.76], "Stock Splits": [0, 0, 0, 0]}, index=days)
+bars = pd.DataFrame({"High": [1.10, 1.30], "Low": [0.9, 0.76]}, index=days[:2])
+PAPER = dict(day="2026-12-21", px=0.95)
+split = daily.assign(**{"Close": daily.Close * 10, "Stock Splits": [0, 0, 0.1, 0]})
+CHECKS = [
+    ("XRX Dec 21 fires", list(n.pick_squeezes([XQ], 160)) == ["XRX"]),
+    ("weak volume ignored", not n.pick_squeezes([{**XQ, "regularMarketVolume": 6e6}], 160)),
+    ("market cap under $75M ignored", not n.pick_squeezes([{**XQ, "marketCap": 50e6}], 160)),
+    ("falling stock ignored", not n.pick_squeezes([{**XQ, "regularMarketChangePercent": -20}], 160)),
+    ("watched / recent names ignored", not n.pick_squeezes([{**XQ, "symbol": "IREN"}, XQ], 160, {"XRX"})),
+    ("result scored", n.squeeze_result(PAPER, bars, daily) == dict(high=36.8, low=-20.0, d1=5.3, d3=-20.0)),
+    ("result waits for 3 sessions", n.squeeze_result(PAPER, bars, daily.iloc[:3]) is None),
+    ("reverse split handled", n.squeeze_result(PAPER, bars * 10, split)["d3"] == -20.0),
+    ("text fits Discord", len(n.squeeze_text("XRX", n.pick_squeezes([XQ], 160)["XRX"], {}, False, 1, "x" * 300)) < 1900),
+]
+for name, ok in CHECKS:
+    fails += not ok
+    print("OK  " if ok else "FAIL", "squeeze:", name)
+TOTAL = len(CASES) + 1 + len(CHECKS)
+print(f"\n{TOTAL - fails}/{TOTAL} passed")
 raise SystemExit(1 if fails else 0)

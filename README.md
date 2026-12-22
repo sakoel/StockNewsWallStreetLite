@@ -5,6 +5,7 @@ Quiet by default. The bot FINDS; Claude's scheduled runs JUDGE.
 
 ## What it posts (only two kinds)
 - MOVER: a watched stock moves >=5% on >=2x normal volume pace -> the move + the headline behind it.
+- SQUEEZE WATCH (Dec 22): 25%+ of float short, up 12%+ on 3x volume, price $0.50+, cap $75M+, $5M+ traded. Max 2/day. First 20 are a paper test, each scored after 3 sessions.
 - SCOOP: credible early story before the stock moves: Reuters/Bloomberg/CNBC "sources say", an SEC/company
   release with a $ amount, a big world theme, or a dilution/risk story on a holding.
 Everything else goes to headlines.csv (archive; open it on GitHub to look back).

@@ -29,6 +29,13 @@ MARKET_MOVE_PCT = 7.0     # outside names: |% vs prior close| at least this...
 MARKET_MIN_CAP = 2e9      # ...market cap at least $2B (skips pump-and-dump microcaps)...
 MARKET_VOL_MULT = 2.0     # ...and volume pace at least this x the 3-month average
 MAX_MARKET_MOVERS = 3     # at most this many outside names per run (biggest moves first)
+# Dec 22: SQUEEZE WATCH (the XRX / "Big Paper" case). Heavily shorted small caps, separate from the $2B rule above.
+SQ_MIN_SHORT = 25.0       # % of the float sold short (reported only twice a month, so it can be stale)
+SQ_MOVE_PCT, SQ_VOL_MULT = 12.0, 3.0           # up at least this much today, on at least this x normal volume pace
+SQ_MIN_PRICE, SQ_MIN_CAP, SQ_MIN_USD = 0.50, 75e6, 5e6   # price, market cap, dollars traded today
+SQ_MAX_PER_DAY = 2        # own small budget, does not eat the normal alert budget
+SQ_PAPER_TEST = 20        # first 20 alerts are a paper test; each gets a result post after 3 sessions
+SQ_BACKUP_TOP = 100       # if Yahoo refuses the exact short-interest filter: use its 100 most-shorted list (stocks over $1 only)
 
 HOLDINGS = "NVDA GOOG META DRAM AXTI IREN".split()     # pings when these move or have a scoop
 BASKET = ("MRVL LITE COHR CBRS ANT ASTS FLY OKLO SYM LEU FRMI BE FCEL TSLA SPCX INTC ISRG SYK ADSK SPGI AVGO TSM MU AMD "
@@ -39,7 +46,9 @@ BASKET = ("MRVL LITE COHR CBRS ANT ASTS FLY OKLO SYM LEU FRMI BE FCEL TSLA SPCX 
           "QS SLDP EOSE FLNC COIN CRCL HOOD MSTR BABA PDD NIO CDE PAAS ALB SQM "
           # Dec 12 WATCH THEMES (RUNBOOK): credit-cycle advisors, oil restock, identity, DC water/utilities, trades, airlines/travel
           "HLI PJT LAZ FCN MC EVR ARCC OBDC CNQ SU CVE YOU MITK XYL ECL VLTO NI XEL UTI LINC "
-          "AAL UAL DAL JBLU ALK ULCC BKNG EXPE TZOO RFIL MRAM DMRC AUID IDN").split()
+          "AAL UAL DAL JBLU ALK ULCC BKNG EXPE TZOO RFIL MRAM DMRC AUID IDN "
+          # Dec 22: paper / offline-records theme (second-order names of the cyberattack wave), $2B+ only
+          "IRM HPQ PBI").split()
 WATCH = HOLDINGS + BASKET
 NAMES = {"nvidia": "NVDA", "alphabet": "GOOG", "google": "GOOG", "meta platforms": "META", "take-two": "TTWO",
          "axt inc": "AXTI", "iren": "IREN", "marvell": "MRVL", "lumentum": "LITE", "coherent": "COHR", "cerebras": "CBRS",
@@ -58,7 +67,8 @@ NAMES = {"nvidia": "NVDA", "alphabet": "GOOG", "google": "GOOG", "meta platforms
          "cenovus": "CVE", "clear secure": "YOU", "mitek": "MITK", "xylem": "XYL", "ecolab": "ECL", "veralto": "VLTO",
          "nisource": "NI", "xcel energy": "XEL", "universal technical institute": "UTI", "lincoln educational": "LINC",
          "american airlines": "AAL", "united airlines": "UAL", "delta air lines": "DAL", "jetblue": "JBLU",
-         "alaska air": "ALK", "frontier airlines": "ULCC", "booking holdings": "BKNG", "expedia": "EXPE", "travelzoo": "TZOO", "rf industries": "RFIL", "everspin": "MRAM", "digimarc": "DMRC", "authid": "AUID", "intellicheck": "IDN"}
+         "alaska air": "ALK", "frontier airlines": "ULCC", "booking holdings": "BKNG", "expedia": "EXPE", "travelzoo": "TZOO", "rf industries": "RFIL", "everspin": "MRAM", "digimarc": "DMRC", "authid": "AUID", "intellicheck": "IDN",
+         "iron mountain": "IRM", "hp inc": "HPQ", "pitney bowes": "PBI"}
 AMBIG = {"BE", "MU", "ANT", "FLY", "SYM", "NET", "ON", "DELL", "HOOD", "MOD",
          "YOU", "SU", "NI", "MC", "CVE", "UTI", "DAL", "ALK", "ECL", "MRAM"}   # tickers that are normal words: need $BE / (NYSE: BE) / name
 
@@ -86,7 +96,8 @@ STOP = set("the a an and or of to in on for with as at by from is are be its it 
 GNEWS = ['"sources say" (acquisition OR merger OR deal OR stake)', '"people familiar" (Nvidia OR OpenAI OR Anthropic OR Microsoft OR Amazon OR Google OR Meta)',
          '"in talks" (AI OR chips OR "data center" OR nuclear OR satellite)', 'exclusive Reuters technology', 'Bloomberg "is said to"',
          'post-quantum OR "quantum-safe" OR "encryption broken"', 'NSA OR CISA advisory', 'Pentagon contract award AI OR space OR drone',
-         'DOE OR NRC nuclear award OR approval', '"added to S&P 500" OR "join the S&P 500" OR "Nasdaq-100"', 'export ban chips China']
+         'DOE OR NRC nuclear award OR approval', '"added to S&P 500" OR "join the S&P 500" OR "Nasdaq-100"', 'export ban chips China',
+         'cyberattacks companies (WSJ OR Reuters OR Bloomberg OR CNBC)']   # Dec 22: the WSJ "printing records on paper" miss
 # =============================================================================================
 
 WEBHOOK = os.environ.get("DISCORD_WEBHOOK", "")
@@ -354,6 +365,145 @@ def pick_market_movers(quotes, mins):
     return {t: out[t] for t in top}
 
 
+def squeeze_quotes():
+    """Heavily shorted US stocks that are up a lot today. Returns (quotes, exact): exact=False means the backup list was used."""
+    import yfinance as yf
+    try:
+        q = yf.EquityQuery
+        rules = [q("eq", ["region", "us"]), q("gte", ["short_percentage_of_float.value", SQ_MIN_SHORT]),
+                 q("gte", ["percentchange", SQ_MOVE_PCT]), q("gte", ["intradayprice", SQ_MIN_PRICE]), q("gte", ["intradaymarketcap", SQ_MIN_CAP])]
+        return yf.screen(q("and", rules), count=100, sortField="percentchange", sortAsc=False)["quotes"], True
+    except Exception as e:
+        print("squeeze: exact filter refused, using backup list:", str(e)[:80])
+    try:
+        return yf.screen("most_shorted_stocks", count=SQ_BACKUP_TOP)["quotes"], False
+    except Exception as e:
+        print("squeeze: backup list failed too:", str(e)[:80])
+        return [], False
+
+
+def pick_squeezes(quotes, mins, skip=()):
+    out = {}
+    for x in quotes:
+        t = x.get("symbol", "")
+        p, ch = x.get("regularMarketPrice") or 0, x.get("regularMarketChangePercent") or 0
+        v, av, cap = x.get("regularMarketVolume") or 0, x.get("averageDailyVolume3Month") or 0, x.get("marketCap") or 0
+        if (t in WATCH or t in skip or x.get("quoteType") != "EQUITY" or "." in t or "-" in t or not av
+                or p < SQ_MIN_PRICE or cap < SQ_MIN_CAP or v * p < SQ_MIN_USD):
+            continue
+        pace = v / (av * mins / 390)
+        if ch >= SQ_MOVE_PCT and pace >= SQ_VOL_MULT:
+            out[t] = dict(pct=round(ch, 1), px=round(p, 4 if p < 1 else 2), pace=round(pace, 1), cap=cap, name=(x.get("shortName") or "")[:30],
+                          high=x.get("regularMarketDayHigh") or p)
+    return dict(sorted(out.items(), key=lambda kv: -kv[1]["pct"]))
+
+
+def squeeze_facts(t):
+    """Short interest, debt and the 5-day run. Anything Yahoo won't give is left out (never guessed)."""
+    import yfinance as yf
+    f, tk = {}, yf.Ticker(t)
+    try:
+        i = tk.info or {}
+        f.update(short=100 * i["shortPercentOfFloat"] if i.get("shortPercentOfFloat") else None, cover=i.get("shortRatio"),
+                 asof=i.get("dateShortInterest"), debt=i.get("totalDebt"))
+    except Exception:
+        pass
+    try:
+        if not f.get("debt"):
+            f["debt"] = float(tk.quarterly_balance_sheet.loc["Total Debt"].dropna().iloc[0])
+    except Exception:
+        pass
+    try:
+        c = tk.history(period="1mo").Close.dropna()
+        f["run5"] = 100 * (c.iloc[-1] / c.iloc[-6] - 1)
+    except Exception:
+        pass
+    return f
+
+
+def dollars(x):
+    return f"${x / 1e9:.1f}B" if x >= 1e9 else f"${x / 1e6:.0f}M"
+
+
+def squeeze_text(t, q, f, exact, n, headline):
+    if f.get("short"):
+        asof = f" (reported {dt.datetime.fromtimestamp(f['asof'], dt.timezone.utc):%b %d}, may be stale)" if f.get("asof") else " (may be stale)"
+        short = f"{f['short']:.0f}% of the float{asof}"
+    else:
+        short = f"over {SQ_MIN_SHORT:.0f}% of the float (may be stale)" if exact else f"among Yahoo's {SQ_BACKUP_TOP} most-shorted stocks (exact % not available)"
+    cover = f" · {f['cover']:.1f} days to cover" if f.get("cover") else ""
+    debt = f"{dollars(f['debt'])} debt vs {dollars(q['cap'])} market cap" if f.get("debt") else f"{dollars(q['cap'])} market cap (debt not available)"
+    run = f"{f['run5']:+.0f}% over 5 days" if f.get("run5") is not None else "5-day move not available"
+    off = 100 * (1 - q["px"] / q["high"]) if q["high"] else 0
+    label = f"PAPER TEST #{n}/{SQ_PAPER_TEST}, no real money" if n <= SQ_PAPER_TEST else f"alert #{n}"
+    return (f"⚡ **SQUEEZE WATCH · ${t} UP {q['pct']}%** · ${q['px']} · {q['name']} · _{label}_\n"
+            f"**In plain words:** many traders bet against this stock and it's jumping on {q['pace']}x its usual trading. They may be forced to buy back, "
+            f"which can push it higher fast. It can drop just as fast.\n"
+            f"**Shorts:** {short}{cover}\n**Already ran:** {run}, now {off:.0f}% below today's high\n**Balance sheet:** {debt}\n"
+            f"**News:** {headline[:200]}\n⚠️ Companies short on cash often sell new shares into a spike.")
+
+
+def squeeze_result(p, bars, daily):
+    """Score one paper alert. bars = 15-min bars after the alert, daily = daily bars. None until 3 later sessions have closed."""
+    day = dt.date.fromisoformat(p["day"])
+    later = daily[[d.date() > day for d in daily.index]]
+    if len(later) < 3 or not len(bars):
+        return None
+    px = p["px"]
+    if "Stock Splits" in daily:
+        for ratio in later["Stock Splits"]:
+            px = px / ratio if ratio else px             # Yahoo rewrites old prices after a split, so move the entry too
+    g = lambda x: round(100 * (float(x) / px - 1), 1)
+    return dict(high=g(bars.High.max()), low=g(bars.Low.min()), d1=g(later.Close.iloc[0]), d3=g(later.Close.iloc[2]))
+
+
+def squeeze_followups(st, now, today):
+    """Post what happened after each paper alert, 3 sessions later."""
+    due = [p for p in st["sq_log"] if "d3" not in p and now - p["t"] > 3 * 86400 and p.get("tried") != today]
+    if not due:
+        return
+    import yfinance as yf
+    for p in due:
+        try:
+            tk = yf.Ticker(p["tick"])
+            daily, bars = tk.history(period="1mo", auto_adjust=False), tk.history(period="1mo", interval="15m", auto_adjust=False)
+            et = dt.datetime.now(dt.timezone(dt.timedelta(hours=-5)))
+            if (et.hour, et.minute) < (16, 15):
+                daily = daily[[d.date() < et.date() for d in daily.index]]     # today's bar isn't final yet
+            end = [d.date() for d in daily.index if d.date() > dt.date.fromisoformat(p["day"])][:3]
+            bars = bars[[b.timestamp() >= p["t"] and bool(end) and b.date() <= end[-1] for b in bars.index]]
+            res = squeeze_result(p, bars, daily)
+        except Exception as e:
+            print("squeeze follow-up error", p["tick"], str(e)[:80]); p["tried"] = today; continue
+        if not res:
+            continue
+        p.update(res)
+        done = [x for x in st["sq_log"] if "d3" in x]
+        avg = lambda k: sum(x[k] for x in done) / len(done)
+        send(f"🧾 **SQUEEZE RESULT #{p['n']} · ${p['tick']}** (alert at ${p['px']})\n"
+             f"Best {p['high']:+.1f}% · worst {p['low']:+.1f}% · next close {p['d1']:+.1f}% · 3rd close {p['d3']:+.1f}%\n"
+             f"**So far ({len(done)} scored):** {sum(x['d3'] > 0 for x in done)} still up at the 3rd close · average {avg('d3'):+.1f}% · average best {avg('high'):+.1f}%\n"
+             f"_Paper only. Research only._")
+
+
+def squeeze_watch(st, now, today):
+    et = dt.datetime.now(dt.timezone(dt.timedelta(hours=-5)))
+    mins = (et.hour * 60 + et.minute) - 570
+    st.setdefault("sq_log", [])
+    squeeze_followups(st, now, today)
+    used = sum(p["day"] == today for p in st["sq_log"])
+    if et.weekday() >= 5 or not 15 <= mins <= 390 or used >= SQ_MAX_PER_DAY:
+        return
+    quotes, exact = squeeze_quotes()
+    recent = {p["tick"] for p in st["sq_log"] if now - p["t"] < 5 * 86400}       # one alert per squeeze, not one per day
+    # Yahoo's last trade must be from today (on a holiday it would still show the previous session)
+    quotes = [x for x in quotes if dt.datetime.fromtimestamp(x.get("regularMarketTime") or 0, et.tzinfo).date() == et.date()]
+    for t, q in list(pick_squeezes(quotes, mins, recent).items())[:SQ_MAX_PER_DAY - used]:
+        n = max((p["n"] for p in st["sq_log"]), default=0) + 1
+        send(squeeze_text(t, q, squeeze_facts(t), exact, n, quick_headline(t)) + "\n_Unverified auto-alert. Research only._")
+        st["sq_log"].append(dict(n=n, tick=t, day=today, t=now, px=q["px"], pct=q["pct"]))
+
+
 def quick_headline(t):
     """Newest non-junk Yahoo headline for a ticker outside the watch list."""
     try:
@@ -526,6 +676,12 @@ def main():
         if story:
             w, k, tick, title = story
             st["posted"].append({"t": now, "w": sorted(w), "k": list(k), "tick": tick, "title": title})
+    # 6) SQUEEZE WATCH (own budget). A failure here must never stop the news alerts.
+    if slow:
+        try:
+            squeeze_watch(st, now, today)
+        except Exception as e:
+            print("squeeze error", str(e)[:120])
     st["seen"] = seen_order[-SEEN_MAX:]
     json.dump(st, open(STATE_FILE, "w"))
     print(f"stories {len(stories)} alerts {len(alerts)} posted {min(len(alerts), max(0, room))}")
