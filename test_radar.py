@@ -77,38 +77,40 @@ CHECKS = [
     ("reverse split handled", n.squeeze_result(PAPER, bars * 10, split)["d3"] == -20.0),
     ("text fits Discord", len(n.squeeze_text("XRX", n.pick_squeezes([XQ], 160)["XRX"], {}, False, 1, "x" * 300)) < 1900),
 ]
-# Dec 22 replay: closes/volume of the day the radar missed ANT and IREN
-DAY = {"ANT": (-7.2, 137.85, 0.8), "IREN": (-8.6, 12.34, 1.0), "AXTI": (-15.0, 34.58, 1.2), "NVDA": (-4.6, 134.93, 0.6), "NBIS": (-6.0, 1.0, 1.1)}
-hit = {t: v for t, v in DAY.items() if n.is_mover(t, v[0], v[2])}
 def _st(**k): return {**dict(count=0, night=0, news=0, moves=0), **k}
 _a = lambda score, kind: (score, "x", None, None, None, kind)
-junk = [_a(9, "news")] * 10
-CHECKS += [
-    ("ANT, IREN, AXTI fire on normal volume; NVDA -4.6% and NBIS do not", set(hit) == {"ANT", "IREN", "AXTI"}),
-    ("no repeat at the same level", not n.vip_due(hit, {t: v[0] for t, v in hit.items()})),
-    ("repeat after 4 more points", list(n.vip_due({"IREN": (-9.1, 1, 1)}, {"IREN": -5.0})) == ["IREN"]),
-    ("vip posts even with every budget used", len(n.pick_alerts([_a(100, "vip")], _st(count=99, news=99, moves=99, night=99), True, False)) == 1),
-    ("junk news capped before the open", len(n.pick_alerts(junk, _st(), True, True)) == 3),
-    ("used-up news budget does not block price moves", len(n.pick_alerts([_a(15, "move")], _st(count=8, news=8), True, False)) == 1),
-    ("vip text fits Discord", len(n.vip_text({t: (-12.3, 1234.56, 10.1) for t in n.VIP}, lambda t: "x" * 300)) < 1900),
-]
+CHECKS += [("junk news capped before the open", len(n.pick_alerts([_a(9, "news")] * 10, _st(), True, True)) == 3)]
 # Dec 22: Anthropic's crypto notes -> Zcash +30%, CYPH. Real headlines and real 5-minute ZEC prices (14:00-14:55 ET).
 _sec = lambda t: (n.ai_lab(t) or [None])[0]
-ZEC = [599.8, 599, 598.5, 598, 599, 600, 601.4, 602, 601, 601.4, 602.0, 635.5, 657.7]
-_h = dict(ai_hits={}, coin_heads={}, ai_n=0)
+_h = dict(ai_hits={}, ai_n=0)
 n.note_ai(_h, "Zcash Price Rallies 17% After Anthropic Praises Its Cryptographic Design - BeInCrypto", "l", "x", 1000)
 one = n.ai_alerts(_h, 1000, "d")
 n.note_ai(_h, "Zcash surges 25%, bitcoin edges higher after Anthropic publishes post-quantum research notes - The Block", "l", "x", 1060)
 two = n.ai_alerts(_h, 1060, "d"); three = n.ai_alerts(_h, 1120, "d")
 CHECKS += [
-    ("Zcash headline tagged", _sec("Zcash surges 25%, bitcoin edges higher after Anthropic publishes post-quantum research notes") == "Zcash / privacy coins"),
+    ("Zcash headline tagged", _sec("Zcash surges 25%, bitcoin edges higher after Anthropic publishes post-quantum research notes") == "Zcash / quantum-safe crypto"),
     ("Bitcoin headline tagged", _sec("Bitcoin rallies after Anthropic puts Claude research on GitHub") == "crypto"),
     ("plain Anthropic stock story ignored", _sec("Why Anthropic Stock Just Dropped Again") is None),
     ("other lab news without a sector ignored", _sec("Anthropic releases Claude Opus 5.6") is None),
     ("3D tool tagged", _sec("Anthropic launches Claude 3D Builds") == "design / 3D"),
-    ("one small source waits, second source posts once", (len(one), len(two), len(three)) == (0, 1, 0) and "$CYPH" in two[0]),
-    ("ZEC jump fires at 14:55", list(n.coin_moves({"ZEC": ZEC})) == ["ZEC"]),
-    ("quiet ZEC does not", not n.coin_moves({"ZEC": ZEC[:12] + [612]})),
+    ("one small source waits, second source posts once", (len(one), len(two), len(three)) == (0, 1, 0) and "$CYPH" in two[0] and "$LAES" in two[0]),
+]
+_hl = lambda *ts: [st0 := dict(hl=[]), [n.hl_note(st0, t, "l", 1000 + i, "x", 1000 + i) for i, t in enumerate(ts)]][0]["hl"]
+Z = _hl("Zcash surges 25%, bitcoin edges higher after Anthropic publishes post-quantum research notes - The Block")[0]
+X = _hl("Congress passes AI chip export bill - Reuters")[0]
+CHECKS += [
+    ("Zcash headline checks CYPH and the PQC names", {"ZEC", "CYPH", "LAES", "ARQQ", "BTQ"} <= set(Z["named"] + Z["tied"])),
+    ("PQC headline checks Zcash and CYPH", {"ZEC", "CYPH"} <= set(_hl("JPMorgan sets July target for post-quantum encryption work - Reuters")[0]["tied"])),
+    ("names that moved are listed, quiet ones are not", n.judge(Z, {"ANT": -0.5, "ZEC": 25.0, "CYPH": 15.8, "LAES": 0.4}, -0.4) == (["ZEC"], ["CYPH"])),
+    ("nothing moving = no post", n.judge(X, {t: 0.5 for t in X["tied"]}, 0.2) is None),
+    ("topic headline posts when its group moves", n.judge(X, {"NVDA": -4.6, "MU": -3.6, "AXTI": -15.0, "TSM": 0.1}, -0.4) == (["AXTI", "NVDA", "MU"], [])),
+    ("a market-wide drop alone is not the headline", n.judge(X, {t: -3.2 for t in X["tied"]}, -3.0) is None),
+    ("same story from two sites is one headline", len(_hl("Micron and Wolfspeed Announce $600 Million Strategic Collaboration", "Micron, Wolfspeed Announce $600 Million Collaboration on Chips - CNBC")) == 1),
+    ("move is measured from before the headline", round(n.move_since([(0, 10.0), (300, 10.0), (600, 11.0)], 620 + n.HL_LEAD, 9.0, False, 700), 1) == 10.0),
+    ("Zcash is the lead, not Anthropic", Z["named"][:1] == ["BTC"] or "ZEC" in Z["named"] and "ANT" not in Z["named"]),
+    ("Anthropic down does not hide Zcash up", n.judge(Z, {"ZEC": 25.0, "CYPH": 16.0, "LAES": -11.0, "BTC": 1.0}, -0.4) == (["ZEC"], ["CYPH"])),
+    ("unknown stock's headline must name it", n.names_company("Cypherpunk shares jump as Zcash rallies", "CYPH", "Cypherpunk Technologies Inc.") and not n.names_company("3 stocks moving today", "CYPH", "Cypherpunk Technologies Inc.")),
+    ("weekend headline waits for Monday 4:00", n.closed_until(1798372800) > 1798372800),
 ]
 for name, ok in CHECKS:
     fails += not ok

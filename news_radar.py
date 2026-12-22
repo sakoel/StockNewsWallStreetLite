@@ -2,7 +2,7 @@
 News Radar v8 - "price first" design (swing-trader style). Research alerts only, no trading.
 
 Two alert types, everything else is archived quietly:
-  A) MOVER   - a watched stock moves >= MOVE_PCT on unusual volume -> post the move + the headline(s) behind it
+  A) HEADLINE -> WHO IS MOVING: a fresh headline plus the names that moved after it (price-only alerts removed Dec 22)
   B) SCOOP   - a credible early story (Reuters/Bloomberg-type "sources say", SEC/company release with $,
                or a big world THEME) -> post even before the stock moves (the PQC / Nov 30 case)
 All tuning lives in SETTINGS. Run test_radar.py before changing anything.
@@ -13,15 +13,11 @@ import feedparser, requests, warnings
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 
 # ============================ SETTINGS (edit these, not the code) ============================
-MOVE_PCT = 5.0            # mover alert: |% vs prior close| at least this...
-VOL_MULT = 2.0            # ...and today's volume pace at least this x the 20-day average
 MAX_ALERTS_PER_RUN = 4
 MAX_ALERTS_PER_DAY = 12   # market-hours budget (8:00-16:30 ET weekdays)
 MAX_OVERNIGHT = 4         # nights/weekends: only the best few, so the day budget is never eaten before the open
 PRIORITY_SCORE = 20       # holdings, GROUP MOVES, credible (stage 2) rumors: always post, even if the budget is used
 HARD_CAP_PER_DAY = 25     # absolute ceiling, so priority alerts can never spam
-# Dec 22 (ANT -7%, IREN -9% missed): your stocks and the big names have their own alert. No volume rule, no daily limit.
-VIP_STEP = 4.0            # alert again only after the move grows by this many more points
 MAX_NEWS_PER_DAY = 8      # headline alerts (deals, themes, small rumors) have their own budget, so junk can't block price alerts...
 MAX_NEWS_PREMARKET = 3    # ...and at most this many of them before the 9:30 open
 PING_USER_ID = os.environ.get("PING_USER_ID", "")
@@ -29,11 +25,6 @@ PING_USER_ID = os.environ.get("PING_USER_ID", "")
 # every run, the slow/heavy ones (Yahoo per-ticker, Google News, Reddit, price movers) only every RADAR_SLOW_EVERY seconds
 # so Yahoo does not block us. GitHub Actions leaves it at 0 = read everything every run (old behaviour).
 SLOW_EVERY = int(os.environ.get("RADAR_SLOW_EVERY", "0"))   # your Discord user id (optional) -> @mention on top alerts
-# Dec 12: MARKET-WIDE movers (names NOT in the watch list), from Yahoo's gainers / losers / most-active screens
-MARKET_MOVE_PCT = 7.0     # outside names: |% vs prior close| at least this...
-MARKET_MIN_CAP = 2e9      # ...market cap at least $2B (skips pump-and-dump microcaps)...
-MARKET_VOL_MULT = 2.0     # ...and volume pace at least this x the 3-month average
-MAX_MARKET_MOVERS = 3     # at most this many outside names per run (biggest moves first)
 # Dec 22: SQUEEZE WATCH (the XRX / "Big Paper" case). Heavily shorted small caps, separate from the $2B rule above.
 SQ_MIN_SHORT = 25.0       # % of the float sold short (reported only twice a month, so it can be stale)
 SQ_MOVE_PCT, SQ_VOL_MULT = 12.0, 3.0           # up at least this much today, on at least this x normal volume pace
@@ -56,8 +47,6 @@ BASKET = ("MRVL LITE COHR CBRS ANT ASTS FLY OKLO SYM LEU FRMI BE FCEL TSLA SPCX 
           "IRM HPQ PBI "
           # Dec 22: coin-linked stocks (ZEC, ETH)
           "CYPH BMNR").split()
-BIG = "ANT MSFT AMZN TSLA SPCX AVGO TSM MU AMD ORCL INTC PANW CRWD".split()   # market-moving names: always alert on 5%+
-VIP = HOLDINGS + BIG
 WATCH = HOLDINGS + BASKET
 NAMES = {"nvidia": "NVDA", "alphabet": "GOOG", "google": "GOOG", "meta platforms": "META", "take-two": "TTWO",
          "axt inc": "AXTI", "iren": "IREN", "marvell": "MRVL", "lumentum": "LITE", "coherent": "COHR", "cerebras": "CBRS",
@@ -128,7 +117,9 @@ FEEDS = (["https://nvidianews.nvidia.com/releases.xml",
           "https://www.prnewswire.com/rss/news-releases-list.rss",
           "https://www.newswire.com/newsroom/rss/all",
           "https://www.coindesk.com/arc/outboundfeeds/rss/", "https://www.theblock.co/rss.xml",
-          "https://cointelegraph.com/rss", "https://decrypt.co/feed"]
+          "https://cointelegraph.com/rss", "https://decrypt.co/feed",
+          "https://www.cnbc.com/id/100003114/device/rss/rss.html"]
+         + [f"https://news.google.com/rss/headlines/section/topic/{x}?hl=en-US&gl=US&ceid=US:en" for x in ("BUSINESS", "TECHNOLOGY", "SCIENCE", "HEALTH", "WORLD")]
          + [f"https://feeds.finance.yahoo.com/rss/2.0/headline?s={t}&region=US&lang=en-US" for t in WATCH]
          + [f"https://www.reddit.com/r/{r}/new/.rss" for r in ["stocks", "wallstreetbets", "investing"]]
          + ["https://news.google.com/rss/search?q=" + requests.utils.quote(q + " when:1d") + "&hl=en-US&gl=US&ceid=US:en" for q in GNEWS])
@@ -254,7 +245,8 @@ def is_scoop(c, n_sources):
     if c["kind"] == "RUMOR":
         return credible and bool(c["tick"] or c["giant"] or c["theme"])
     if c["kind"] == "THEME":
-        return credible
+        # Dec 22: with no stock named, it must come from a real outlet (not a press release) and touch a topic we can trade
+        return credible and bool(c["tick"] or ((c["tier"] == 2 or n_sources >= 3) and headline_ticks(c["title"])[2]))
     if c["kind"] == "DEAL":
         return bool(c["tick"]) and ((c["tier"] == 1 and money_value(MONEY.search(c["money"])) >= 1e7 and not c["soft"]) or c.get("big", False))  # $100M+ announced deal counts even if worded "collaboration"
     if c["kind"] == "RISK":
@@ -286,24 +278,12 @@ def eli5_scoop(c, n, link):
         why = f"{n} sources / major outlet" if stars == 2 else "one smaller source"
     else:
         stars, why = 2, "warning sign for the stock"
-    tick = " ".join(f"${t}" for t in c["tick"]) or "no single stock"
+    tick = " ".join(f"${t}" for t in c["tick"]) or "watch: " + " ".join(f"${t}" for t in headline_ticks(c["title"])[2][:6])
     own = "\n👜 **You own:** " + " ".join(f"${t}" for t in c["tick"] if t in HOLDINGS) if any(t in HOLDINGS for t in c["tick"]) else ""
     emoji = {"RUMOR": "🟠", "THEME": "🟣", "DEAL": "🟢", "RISK": "🔴"}[k]
     plain = PLAIN[k].format(m=f" worth **{m}**" if m else "", th=c["theme"] or c["giant"] or "a trend")
     return (f"{emoji} **{k} · {tick}** · {STARS[stars] if k != 'RISK' else '⚠️ Warning'}\n"
             f"**What happened:** {c['title'][:200]}\n**In plain words:** {plain}\n**How good:** {why}.{own}\n↳ {link}")
-
-
-def eli5_mover(t, pct, px, pace, why_text, outside=""):
-    up = pct > 0
-    known = not why_text.startswith("no headline")
-    stars = 3 if known and (pace >= 5 or abs(pct) >= 10) else 2 if known else 1
-    reason = ("big move, heavy trading, and there's news behind it" if stars == 3 else "news found, normal-ish size move" if stars == 2
-              else "no news found yet: could be an early leak, or just noise")
-    own = "\n👜 **You own this.**" if t in HOLDINGS else ""
-    return (f"{'📈' if up else '📉'} **${t} {'UP' if up else 'DOWN'} {abs(pct)}%** · ${px} · {STARS[stars]}{outside}\n"
-            f"**In plain words:** {t} is {'up' if up else 'down'} {abs(pct)}% today with {pace}x its usual trading, so big money is "
-            f"{'buying' if up else 'selling'}.\n**Why:** {why_text[:200]}\n**How good:** {reason}.{own}")
 
 
 def words(t):
@@ -316,28 +296,6 @@ def same_story(a, b, ka, kb):
 
 
 # ------------------------------------------ prices ------------------------------------------
-def is_mover(t, pct, pace):
-    return abs(pct) >= MOVE_PCT and (t in VIP or pace >= VOL_MULT)
-
-
-def vip_due(mv, last):
-    """VIP names to post now: first time past MOVE_PCT, after another VIP_STEP points, or when the direction flips."""
-    due = {}
-    for t, v in mv.items():
-        if t in VIP and (t not in last or (v[0] > 0) != (last[t] > 0) or abs(v[0]) >= abs(last[t]) + VIP_STEP):
-            due[t] = v
-    return due
-
-
-def vip_text(due, why):
-    rows = []
-    for t, (pct, px, pace) in sorted(due.items(), key=lambda x: (x[0] not in HOLDINGS, -abs(x[1][0]))):
-        rows.append(f"{'📈' if pct > 0 else '📉'} **${t} {'UP' if pct > 0 else 'DOWN'} {abs(pct)}%** · ${px} · {pace}x volume"
-                    f"{' · 👜 **you own this**' if t in HOLDINGS else ''}\n↳ {why(t)[:120]}")
-    return "🚨 **BIG MOVES IN YOUR STOCKS / MAJOR NAMES**\n" + "\n".join(rows[:8]) + (
-        "\nAlso: " + ", ".join(f"${t} {due[t][0]:+}%" for t in sorted(due, key=lambda t: (t not in HOLDINGS, -abs(due[t][0])))[8:]) if len(due) > 8 else "")
-
-
 def pick_alerts(alerts, st, market, premarket):
     """Which alerts get posted. Kinds: vip (no limit), move (price), news (headline)."""
     chosen = []
@@ -363,69 +321,6 @@ def pick_alerts(alerts, st, market, premarket):
         else:
             st["news" if kind == "news" else "moves"] += 1
     return chosen
-
-
-def movers():
-    """Watched tickers moving >= MOVE_PCT on >= VOL_MULT x normal volume pace (regular session)."""
-    try:
-        import yfinance as yf
-    except ImportError:
-        return {}
-    syms = [t for t in WATCH if "." not in t]
-    try:
-        d = yf.download(syms, period="1mo", interval="1d", group_by="ticker", progress=False, auto_adjust=False)
-    except Exception as e:
-        print("price error", e); return {}
-    now = dt.datetime.now(dt.timezone(dt.timedelta(hours=-5)))           # ET (ignores DST; fine for a pace estimate)
-    mins = min(390, max(1, (now.hour * 60 + now.minute) - 570))         # minutes since 9:30
-    out = {}
-    for t in syms:
-        try:
-            df = d[t].dropna()
-            if len(df) < 10 or df.index[-1].date() != now.date():
-                continue                                                 # no bar for today yet (pre-market / closed)
-            prev, last, vol = df.Close.iloc[-2], df.Close.iloc[-1], df.Volume.iloc[-1]
-            pct, pace = 100 * (last / prev - 1), vol / (df.Volume.iloc[-21:-1].mean() * mins / 390)
-            if is_mover(t, pct, pace):
-                out[t] = (round(pct, 1), round(float(last), 2), round(pace, 1))
-        except Exception:
-            continue
-    return out
-
-
-def market_movers():
-    """Dec 12: stocks OUTSIDE the watch list moving >= MARKET_MOVE_PCT on unusual volume, market hours only."""
-    now = dt.datetime.now(dt.timezone(dt.timedelta(hours=-5)))
-    mins = (now.hour * 60 + now.minute) - 570
-    if now.weekday() >= 5 or not 15 <= mins <= 400:      # 9:45-16:10 ET: skip the noisy open and stale after-hours data
-        return {}
-    try:
-        import yfinance as yf
-    except ImportError:
-        return {}
-    seen = {}
-    for q in ("day_gainers", "day_losers", "most_actives"):
-        try:
-            for x in yf.screen(q, count=100)["quotes"]:
-                seen[x["symbol"]] = x
-        except Exception as e:
-            print("screen error", q, e)
-    return pick_market_movers(seen.values(), min(390, mins))
-
-
-def pick_market_movers(quotes, mins):
-    out = {}
-    for x in quotes:
-        t = x.get("symbol", "")
-        p, ch = x.get("regularMarketPrice") or 0, x.get("regularMarketChangePercent") or 0
-        v, av, cap = x.get("regularMarketVolume") or 0, x.get("averageDailyVolume3Month") or 0, x.get("marketCap") or 0
-        if t in WATCH or x.get("quoteType") != "EQUITY" or "." in t or "-" in t or p < 1 or cap < MARKET_MIN_CAP or not av:
-            continue
-        pace = v / (av * mins / 390)
-        if abs(ch) >= MARKET_MOVE_PCT and pace >= MARKET_VOL_MULT:
-            out[t] = (round(ch, 1), round(p, 2), round(pace, 1), round(cap / 1e9, 1), (x.get("shortName") or "")[:30])
-    top = sorted(out, key=lambda t: -abs(out[t][0]))[:MAX_MARKET_MOVERS]
-    return {t: out[t] for t in top}
 
 
 def squeeze_quotes():
@@ -583,15 +478,15 @@ def quick_headline(t):
 # ------------------------------------------- output -------------------------------------------
 # ------------------------- AI LAB + CRYPTO WATCH (Dec 22: the Zcash / CYPH miss) -------------------------
 # A) an AI lab publishes/launches something that touches a sector -> name the stocks and coins it could move.
-# B) a big coin jumps or drops fast -> price first, headline second. Runs 24/7.
-# C) a lab puts a new public project on GitHub in one of those areas (often hours before the news sites).
-AI_MAX_PER_DAY, COIN_MAX_PER_DAY = 5, 5
+# B) a lab puts a new public project on GitHub in one of those areas (often hours before the news sites).
+AI_MAX_PER_DAY = 5
 LABS = r"\b(anthropic|claude|openai|chatgpt|deepmind)\b"
 AI_ACT = (r"\b(publish\w*|research\w*|releas\w*|launch\w*|unveil\w*|introduc\w*|debut\w*|finds?|found|proves?|breaks?|cracks?|solves?|"
           r"discover\w*|prais\w*|warns?|flags?|notes?|study|paper|new tool|after)\b")
-SECTORS = [("Zcash / privacy coins", r"zcash|\bzec\b|privacy coin", "ZEC CYPH"),
+# Dec 22 (Sako): Zcash and the PQC names are ONE trade. News on either side checks both.
+SECTORS = [("Zcash / quantum-safe crypto", r"zcash|\bzec\b|privacy coin", "ZEC CYPH LAES ARQQ BTQ QUBT"),
+           ("quantum-safe (PQC)", r"cryptograph\w*|encryption|post-quantum|quantum", "LAES ARQQ BTQ QUBT IONQ RGTI QBTS ZEC CYPH"),
            ("crypto", r"bitcoin|\bbtc\b|ethereum|\bcrypto(currenc\w+)?\b|blockchain|stablecoin", "BTC ETH MSTR COIN BMNR CYPH"),
-           ("encryption / quantum", r"cryptograph\w*|encryption|post-quantum|quantum", "LAES ARQQ BTQ QUBT IONQ"),
            ("cybersecurity", r"cyber\w*|security (tool|flaw|hole|product|scanner)\w*|vulnerabilit\w+|zero-day\w*|malware", "CRWD PANW ZS QLYS TENB RPD"),
            ("design / 3D", r"\bdesign (tool|app|software)|\b3d\b|\bcad\b|figma|photoshop", "ADBE FIG ADSK"),
            ("legal", r"\blegal\b|law firms?|lawyers?", "TRI"),
@@ -601,9 +496,6 @@ SECTORS = [("Zcash / privacy coins", r"zcash|\bzec\b|privacy coin", "ZEC CYPH"),
            ("education", r"tutor\w*|homework|language learning|education", "DUOL CHGG"),
            ("travel", r"travel (agent|booking)|book (flights|hotels)", "BKNG EXPE"),
            ("business software", r"\bsaas\b|enterprise software|software stocks|customer service|call cent\w+", "CRM NOW ADBE")]
-COINS = {"BTC": (3.0, "MSTR COIN IREN"), "ETH": (4.0, "BMNR COIN"), "SOL": (5.0, "COIN"), "XRP": (5.0, "COIN"),
-         "ZEC": (7.0, "CYPH"), "XMR": (6.0, "")}            # % move inside one hour that triggers, and the stocks tied to it
-COIN_NAMES = {"BTC": r"bitcoin|\bbtc\b", "ETH": r"ethereum|\bether\b|\beth\b", "SOL": r"solana", "XRP": r"\bxrp\b", "ZEC": r"zcash|\bzec\b", "XMR": r"monero|\bxmr\b"}
 GH_ORGS = ["anthropics", "openai", "google-deepmind"]
 
 
@@ -626,9 +518,6 @@ def fresh(e, now, hours=3):
 
 def note_ai(st, title, link, srcl, now):
     """Remember AI-lab and coin headlines; the posting decision is made once per run in ai_alerts()."""
-    for c, rx in COIN_NAMES.items():
-        if re.search(rx, title.lower()):
-            st["coin_heads"][c] = [now, title[:160]]
     hit = ai_lab(title)
     if hit:
         src = title.rsplit(" - ", 1)[1].lower() if " - " in title else re.sub(r"https?://(www\.)?([^/]+).*", r"\2", srcl)
@@ -651,50 +540,6 @@ def ai_alerts(st, now, today):
     return out
 
 
-def coin_moves(closes):
-    """closes: {coin: list of 5-minute closes, oldest first}. Moves over the last hour past each coin's trigger."""
-    out = {}
-    for c, v in closes.items():
-        if len(v) >= 13:
-            pct = 100 * (v[-1] / v[-13] - 1)
-            if abs(pct) >= COINS[c][0]:
-                out[c] = (round(pct, 1), v[-1])
-    return out
-
-
-def coin_alerts(st, now):
-    import yfinance as yf
-    linked = sorted({t for _, k in COINS.values() for t in k.split()})
-    d = yf.download([c + "-USD" for c in COINS], period="1d", interval="5m", progress=False, auto_adjust=False)["Close"]
-    if d.empty or now - d.index[-1].timestamp() > 1800:
-        return []
-    mv = coin_moves({c: d[c + "-USD"].dropna().tolist() for c in COINS if c + "-USD" in d})
-    out, px = [], None
-    for c, (pct, last) in sorted(mv.items(), key=lambda x: -abs(x[1][0]) / COINS[x[0]][0]):
-        prev = st["coins"].get(c)
-        if prev and now - prev[0] < 6 * 3600 and (prev[1] > 0) == (pct > 0) or st["coin_n"] >= COIN_MAX_PER_DAY:
-            continue
-        st["coins"][c] = [now, pct]; st["coin_n"] += 1
-        if px is None:
-            try:
-                p = yf.download(linked, period="2d", interval="5m", prepost=True, progress=False, auto_adjust=False)["Close"]
-                q = yf.download(linked, period="5d", progress=False, auto_adjust=False)["Close"]
-                today = p.index[-1].tz_convert("America/New_York").date()
-                px = {}
-                for t in linked:
-                    base = q[t].dropna(); base = base[[x.date() < today for x in base.index]]
-                    px[t] = (float(p[t].dropna().iloc[-1]), 100 * (float(p[t].dropna().iloc[-1]) / float(base.iloc[-1]) - 1))
-            except Exception:
-                px = {}
-        ties = COINS[c][1].split()
-        stocks = " · ".join(f"${t}" + (f" ${px[t][0]:.2f} ({px[t][1]:+.1f}% today)" if t in px else "") for t in ties) or "no US stock I track"
-        head = st["coin_heads"].get(c)
-        out.append(f"🪙 **{c} {'UP' if pct > 0 else 'DOWN'} {abs(pct)}% IN ONE HOUR** · ${last:,.2f}\n**Stocks tied to it:** {stocks}\n"
-                   f"**Why:** {head[1] if head and now - head[0] < 6 * 3600 else 'no headline found yet. Price moved first.'}\n"
-                   f"**Careful:** fast coin moves often give a lot back.")
-    return out
-
-
 def github_alerts(st, now):
     out = []
     for org in GH_ORGS:
@@ -709,19 +554,14 @@ def github_alerts(st, now):
                 out.append(f"🧪 **{org.upper()} PUBLISHED SOMETHING NEW · {sec[0]}**\n**What:** {x['name']}: {(x.get('description') or 'no description')[:200]}\n"
                            f"**In plain words:** an AI lab just made a project public. News sites may not have it yet.\n"
                            f"**Tied to it:** {' '.join('$' + t for t in sec[1])}\n↳ {x['html_url']}")
+                hl_note(st, f"{org.title()} publishes {x['name'].replace('-', ' ')}: {(x.get('description') or '')[:120]}", x["html_url"], now, "github", now)
         st["gh"][org] = sorted(set(known or []) | {x["id"] for x in repos})
     return out
 
 
-def lab_and_coin_watch(st, now, today):
+def lab_watch(st, now, today):
     """Own small budgets; every part can fail alone without stopping the news alerts."""
     posts = ai_alerts(st, now, today)
-    if now - st.get("coin_t", 0) >= 240:
-        st["coin_t"] = now
-        try:
-            posts += coin_alerts(st, now)
-        except Exception as e:
-            print("coin error", str(e)[:120])
     if now - st.get("gh_t", 0) >= 600:
         st["gh_t"] = now
         try:
@@ -731,6 +571,255 @@ def lab_and_coin_watch(st, now, today):
     for x in posts:
         send(x + "\n_Unverified auto-alert. Research only._")
     return len(posts)
+
+
+# ------------------------- HEADLINE -> WHO IS MOVING (Sako, Dec 22: "headline first, then the names moving because of it") -------------------------
+# Every fresh headline is remembered with the names it mentions plus the names tied to its topic. Prices are then read every few
+# minutes, and one post goes out per headline listing ONLY the names that moved after it. No headline = no post.
+HL_MOVE = 3.0             # a name counts once it beats/lags SPY by this many % since the headline...
+HL_LEAD = 3600            # prices often move before the news sites write it up (Zcash: 45 minutes), so the hour before counts too
+HL_COIN = 4.0             # ...or a coin moves this much
+HL_SIDE = 2.0             # tied names are listed from this much
+HL_MIN_CAP = 1e8          # names off the watch list need at least this market cap (CYPH was $161M)
+HUNT_MOVE, HUNT_MIN_USD, HUNT_PER_DAY = 7.0, 5e6, 8   # any US stock moving this much on real money: go find ITS headline...
+HUNT_POST = 10.0          # ...a stock nobody watches only posts from this much, and only if a fresh headline names it
+BUZZ_SOURCES = 4          # a word that is new to the radar and shows up on this many sites within 3 hours = possible new theme
+HL_PER_DAY = 15           # posts per day (headlines about your holdings do not count)
+COINSET = ("BTC", "ETH", "SOL", "XRP", "ZEC", "XMR")
+COIN_NAMES = {"BTC": r"bitcoin|\bbtc\b", "ETH": r"ethereum|\beth\b", "SOL": r"\bsolana\b", "XRP": r"\bxrp\b", "ZEC": r"zcash|\bzec\b", "XMR": r"\bmonero\b"}
+LINKS = SECTORS + [
+    ("AI chips", r"export (control|curb|ban|rule)\w*|chip (bill|curbs?|exports?|ban)|\bai chips?\b|chipmakers?|chip stocks|semiconductors?", "NVDA AMD AVGO MU INTC TSM ASML AMAT LRCX AXTI COHR LITE"),
+    ("AI data centers", r"data cent(er|re)s?|neoclouds?|nscale", "IREN NBIS CRWV CIFR WULF APLD VRT"),
+    ("memory chips", r"\b(dram|hbm)\b|memory (chip|price)s?", "MU SNDK WDC DRAM"),
+    ("space", r"satellites?|rocket|direct-to-device|space (launch|stocks?|force)", "ASTS RKLB FLY LUNR PL GSAT"),
+    ("nuclear", r"nuclear (power|reactor|fuel|license|energy|plant)s?|uranium|small modular", "OKLO SMR LEU NNE CCJ CEG"),
+    ("oil", r"\boil (price|supply|market)s?|\bopec\b|hormuz|crude", "XOM CVX OXY CNQ SU DAL UAL"),
+    ("weight-loss drugs", r"glp-1|obesity|weight.loss", "LLY NVO VKTX AMGN"),
+    ("cannabis", r"cannabis|marijuana|rescheduling", "MSOS TLRY CGC"),
+    ("rare earths", r"rare earths?|critical minerals?|antimony", "MP USAR UAMY"),
+    ("flying taxis / robotaxis", r"evtol|air tax\w+|robotax\w+", "JOBY ACHR TSLA PONY")]
+MOVED = (r"\b(jump|surge|soar|rall(y|ie)|climb|spike|pop|rise|gain|leap|rocket|skyrocket|plunge|tumble|sink|slump|drop|fall|slide|crash|dive|slip|sank|fell|rose|plummet)(s|es|ed|d|ing)?\b"
+         r"|\b(up|down) \d+(\.\d+)?%|why .*(stock|shares)|extends? (losses|gains)|hits? (a )?(new |record |all-time )*(high|low)")
+REASON = r"\b(after|as|on|amid|following|because|due to|over)\b"
+
+
+def headline_ticks(title):
+    """(names in the headline, topic, names tied to the topic)."""
+    low = title.lower()
+    named = [t for t in WATCH if (t not in AMBIG and len(t) > 2 and re.search(rf"\b{t}\b", title)) or re.search(rf"\${t}\b|\(\w*:?\s?{t}\)", title)]
+    named += [t for n, t in NAMES.items() if re.search(rf"\b{re.escape(n)}\b", low) and t not in named]
+    named += [m.upper() for m in LISTED.findall(title) if m.upper() not in named]
+    named += [t for t in sec_ticks(title) if t not in named]
+    named = [c for c, rx in COIN_NAMES.items() if re.search(rx, low)] + ([t for t in named if t != "ANT"] if ai_lab(title) else named)   # the lab is the source, not the trade
+    topic = next(((n, k.split()) for n, rx, k in LINKS if re.search(rx, low)), None)
+    return named[:4], (topic[0] if topic else ""), [t for t in (topic[1] if topic else []) if t not in named]
+
+
+def closed_until(ts):
+    """Extended trading is 4:00-20:00 ET on weekdays. If ts is outside it, the time trading next starts; else ts."""
+    et = dt.datetime.fromtimestamp(ts, dt.timezone(dt.timedelta(hours=-5)))
+    if et.weekday() < 5 and 4 <= et.hour < 20:
+        return ts
+    d = et.replace(hour=4, minute=0, second=0, microsecond=0)
+    if et >= d:
+        d += dt.timedelta(days=1)
+    while d.weekday() >= 5:
+        d += dt.timedelta(days=1)
+    return d.timestamp()
+
+
+def hl_note(st, title, link, pub, srcl, now, about=None, theme=None):
+    """Remember a headline that names or touches something tradable. Same story from another site = one more source."""
+    low = title.lower().strip()
+    if re.search(JUNK.replace(r"|tokens\b", ""), low) or "sec.gov" in srcl or "reddit" in srcl:
+        return
+    named, topic, tied = headline_ticks(title)
+    if about and about not in named:
+        named = [about] + named[:3]
+    if theme:
+        topic, tied, named = theme[0], theme[1], []
+    if not named and not tied:
+        return
+    src = f"{srcl} {title.rsplit(' - ', 1)[-1] if ' - ' in title else ''}".lower()
+    tier = 1 if re.search(TIER1, src) else 2 if re.search(TIER2, src) else 3
+    w, key = words(title), (named or tied)[0]
+    for h in st["hl"]:
+        if not theme and not h["topic"].startswith("new topic") and same_story(w, set(h["w"]), (key, "H"), (h["key"], "H")):
+            if about and about not in h["named"]:
+                h["named"].append(about)
+            h["n"] += 1; h["tier"] = min(h["tier"], tier)
+            if pub < h["pub"]:
+                h["pub"] = pub
+            return
+    st["hl"].append(dict(title=title[:220], link=link, pub=pub, w=sorted(w), key=key, n=1, tier=tier, named=named, topic=topic, tied=tied,
+                         moved=bool(about or (theme and not named) or re.search(MOVED, low)), hunt=bool(about), end=closed_until(pub) + 6 * 3600))
+
+
+def move_since(bars, pub, prev_close, moved, now):
+    """% move since one hour before the headline. bars = [(time, close)] of 5-minute bars. A headline that reports a finished move is measured from the prior close."""
+    if not bars or now - bars[-1][0] > 1800:
+        return None                                   # not trading now
+    base = prev_close if moved else next((c for t, c in reversed(bars) if t + 300 <= pub - HL_LEAD), prev_close)
+    return 100 * (bars[-1][1] / base - 1) if base else None
+
+
+def judge(h, mv, spy):
+    """Which names moved with this headline: (lead, others), or None. mv: {ticker: % since the headline}."""
+    ex = {t: m - (0 if t in COINSET else spy) for t, m in mv.items() if m is not None}
+    need = lambda t: HL_COIN if t in COINSET else HL_MOVE
+    lead = [t for t in h["named"] if abs(ex.get(t, 0)) >= need(t)]
+    tied = sorted((t for t in h["tied"] if abs(ex.get(t, 0)) >= max(HL_SIDE, need(t) - 1)), key=lambda t: -abs(ex[t]))
+    if lead:
+        up = ex[max(lead, key=lambda t: abs(ex[t]))] > 0          # follow the biggest mover the headline names
+        return [t for t in lead if (ex[t] > 0) == up], [t for t in tied if (ex[t] > 0) == up]
+    for up in (True, False):                          # nobody named moved: the topic itself has to be moving
+        side = [t for t in tied if (ex[t] > 0) == up]
+        strong = len([t for t in side if abs(ex[t]) >= need(t)])
+        if (strong >= 2 and abs(ex[side[0]]) >= 6) if h["topic"].startswith("new topic") else (strong >= 3 or (side and abs(ex[side[0]]) >= 6)):
+            return side, []
+    return None
+
+
+# ---- the two parts that need no topic list, so a brand-new theme is not missed ----
+def names_company(title, t, name):
+    w = [re.sub(r"\W", "", x) for x in (name or "").split()[:2]]
+    w = [x for x in w if len(x) >= 4 and x.lower() not in COMMON and x.lower() not in SUFFIX]
+    return bool((len(t) >= 3 and re.search(rf"\b{re.escape(t)}\b", title)) or (w and re.search(rf"\b{re.escape(w[0])}\b", title, re.I)))
+
+
+def hunt(st, now):
+    """Any US stock moving hard on real money: read its own news feed and add the fresh headline that names it. No headline = nothing happens."""
+    import yfinance as yf
+    et = dt.datetime.fromtimestamp(now, dt.timezone(dt.timedelta(hours=-5)))
+    if et.weekday() >= 5 or not (9, 40) <= (et.hour, et.minute) <= (16, 30):
+        return
+    q, seen = yf.EquityQuery, []
+    for op, v in (("gt", HUNT_MOVE), ("lt", -HUNT_MOVE)):
+        r = yf.screen(q("and", [q(op, ["percentchange", v]), q("eq", ["region", "us"]), q("gte", ["intradaymarketcap", HL_MIN_CAP]),
+                                q("gte", ["intradayprice", 1]), q("gt", ["dayvolume", 200000])]), sortField="percentchange", sortAsc=op == "lt", size=100)
+        seen += [x for x in r["quotes"] if (x.get("regularMarketPrice") or 0) * (x.get("regularMarketVolume") or 0) >= HUNT_MIN_USD
+                 and dt.datetime.fromtimestamp(x.get("regularMarketTime") or 0, et.tzinfo).date() == et.date() and x["symbol"].isalpha()]
+    st["hunted"] = {t: v for t, v in st["hunted"].items() if now - v < 3600}
+    todo = sorted((x for x in seen if x["symbol"] not in st["hunted"]), key=lambda x: -abs(x["regularMarketChangePercent"]))[:12]
+    for x in todo:
+        t = x["symbol"]; st["hunted"][t] = now
+        try:
+            f = feedparser.parse(requests.get(f"https://feeds.finance.yahoo.com/rss/2.0/headline?s={t}&region=US&lang=en-US",
+                                              headers={"User-Agent": "Mozilla/5.0 news-radar"}, timeout=15).content)
+        except Exception:
+            continue
+        for e in f.entries[:15]:
+            title = e.get("title", "")
+            if fresh(e, now, 14) and names_company(title, t, x.get("shortName")) and not re.search(JUNK, title.lower().strip()):
+                hl_note(st, title, e.get("link", ""), calendar.timegm(e.get("published_parsed") or e.get("updated_parsed")), "yahoo", now, about=t)
+                break
+
+
+PLAINWORDS = set("market markets stock stocks shares trump china today week year years price prices billion million company companies first after about "
+                 "report reports news says could would will from with that this what when where their more than have been were american president "
+                 "house senate government federal court people world global state states says here live update updates best december january holiday christmas "
+                 "investors trading technology business health science research study power energy money deal latest plan plans".split())
+
+
+def buzz_note(st, title, srcl, now):
+    src = (title.rsplit(" - ", 1)[1] if " - " in title else re.sub(r"https?://(www\.)?([^/]+).*", r"\2", srcl)).lower()[:40]
+    body = title.rsplit(" - ", 1)[0]
+    for w in set(re.findall(r"[a-z][a-z\-]{4,}", body.lower())) - PLAINWORDS - STOP:
+        b = st["buzz"].setdefault(w, dict(t=now, src=[], title=title[:220]))
+        if src not in b["src"] and len(b["src"]) < 8:
+            b["src"].append(src)
+
+
+def new_themes(st, now, today):
+    """Words that are new to the radar and suddenly on several sites: ask Yahoo which stocks and coins that word is tied to."""
+    import yfinance as yf
+    for w in [w for w, b in st["buzz"].items() if now - b["t"] > 3 * 3600]:
+        st["lex"][w] = st["lex"].get(w, 0) + (1 if len(st["buzz"][w]["src"]) >= 2 else 0); del st["buzz"][w]
+    if len(st["lex"]) > 6000:
+        st["lex"] = dict(sorted(st["lex"].items(), key=lambda x: -x[1])[:4000])
+    hot = sorted((w for w, b in st["buzz"].items() if len(b["src"]) >= BUZZ_SOURCES and st["lex"].get(w, 0) < 3 and w not in st["looked"]
+                  and not any(re.search(rx, w) for _, rx, _ in LINKS)), key=lambda w: -len(st["buzz"][w]["src"]))
+    st["looked"] = {w: v for w, v in st["looked"].items() if now - v < 12 * 3600}
+    # every hot word gets its own entry; the one whose names are really moving is the one that posts
+    for w in hot[:6]:
+        st["looked"][w] = now
+        cnt = {}
+        for x in yf.Search(w, max_results=5, news_count=20).news:
+            for t in x.get("relatedTickers") or []:
+                t = t[:-4] if t.endswith("-USD") else t
+                if t in COINSET or (t.isalpha() and t.isupper() and len(t) <= 5):
+                    cnt[t] = cnt.get(t, 0) + 1
+        ties = [t for t, c in sorted(cnt.items(), key=lambda x: -x[1]) if c >= 2 and t not in ("SPY", "QQQ", "DIA")][:8]
+        if ties:
+            print("new theme?", w, ties)
+            hl_note(st, st["buzz"][w]["title"], "https://news.google.com/search?q=" + requests.utils.quote(w), now, "buzz", now, theme=(f"new topic: {w}", ties))
+
+
+def hl_text(h, lead, rest, mv, px):
+    show = lambda t: (f"{'📈' if mv[t] > 0 else '📉'} **${t} {mv[t]:+.1f}%** (${px[t]:,.2f})" + (" 👜 you own this" if t in HOLDINGS else ""))
+    since = "today" if h["moved"] else "around this headline"
+    mins = f"{dt.datetime.fromtimestamp(h['pub'], dt.timezone(dt.timedelta(hours=-5))):%a %H:%M} ET"
+    return (f"📰 **{h['title']}**\n_{mins} · {h['n']} source{'s' if h['n'] > 1 else ''}_\n"
+            f"**Moving {since}:**\n" + "\n".join(show(t) for t in lead[:6])
+            + (f"\n**Also moving{' (' + h['topic'] + ')' if h['topic'] else ''}:** " + " · ".join(f"${t} {mv[t]:+.1f}%" for t in rest[:6]) if rest else "")
+            + f"\n↳ {h['link']}")
+
+
+def headline_watch(st, now):
+    """Read prices for every name tied to a live headline and post the headlines that are moving something."""
+    import yfinance as yf
+    st["hl"] = sorted((h for h in st["hl"] if now < h["end"]), key=lambda h: -h["pub"])[:250]
+    st["hl_done"] = {k: v for k, v in st["hl_done"].items() if now - v[0] < 12 * 3600}
+    names = []
+    for h in st["hl"]:
+        names += [t for t in h["named"] + h["tied"] if t not in names]
+    names = names[:220]
+    if not names or (closed_until(now) != now and not any(t in COINSET for t in names)):
+        return 0
+    ysym = {t: t + "-USD" if t in COINSET else t for t in names}
+    d = yf.download(sorted(set(ysym.values()) | {"SPY"}), period="5d", interval="5m", prepost=True, progress=False, auto_adjust=False)["Close"]
+    today = dt.datetime.fromtimestamp(now, dt.timezone(dt.timedelta(hours=-5))).date()
+    bars, prev = {}, {}
+    for t, y in {**ysym, "SPY": "SPY"}.items():
+        if y in d:
+            c = d[y].dropna(); loc = c.index.tz_convert("America/New_York")
+            bars[t] = [(x.timestamp(), float(v)) for x, v in zip(c.index, c)]
+            old = [float(v) for x, v in zip(loc, c) if x.date() < today and (t in COINSET or (x.hour, x.minute) < (16, 0))]
+            prev[t] = old[-1] if old else None
+    ready = []
+    for h in st["hl"]:
+        mv = {t: move_since(bars.get(t, []), h["pub"], prev.get(t), h["moved"], now) for t in h["named"] + h["tied"]}
+        hit = judge(h, mv, move_since(bars.get("SPY", []), h["pub"], prev.get("SPY"), h["moved"], now) or 0)
+        if hit:
+            ready.append((h, *hit, mv))
+    # best explanation first: says why it moved, then trusted source, then more sources
+    ready.sort(key=lambda r: (not (r[0]["moved"] and re.search(REASON, r[0]["title"].lower())), r[0]["tier"] if r[0]["named"] else 4, -r[0]["n"]))
+    posted = 0
+    for h, lead, rest, mv in ready:
+        # a name already explained is skipped until it moves 5 more points or flips
+        lead = [t for t in lead if t not in st["hl_done"] or (mv[t] > 0) != (st["hl_done"][t][1] > 0) or abs(mv[t]) >= abs(st["hl_done"][t][1]) + 5]
+        own = any(t in HOLDINGS for t in lead)
+        if posted >= 4 or not lead or (st["hl_n"] >= HL_PER_DAY and not own):
+            continue
+        lone = h.get("hunt") and not any(t in WATCH for t in lead) and len(lead) + len(rest) < 3
+        if lone and (st["hunt_n"] >= HUNT_PER_DAY or max(abs(mv[t]) for t in lead) < HUNT_POST):
+            continue
+        keep = []
+        for t in lead:
+            if t in WATCH or t in COINSET or any(t in k.split() for _, _, k in LINKS):
+                keep.append(t); continue
+            try:
+                if (yf.Ticker(t).fast_info["marketCap"] or 0) >= HL_MIN_CAP:
+                    keep.append(t)
+            except Exception:
+                pass
+        if not keep:
+            continue
+        send(ping(keep) + hl_text(h, keep, rest, mv, {t: b[-1][1] for t, b in bars.items() if b}) + "\n_Unverified auto-alert. Research only._")
+        posted += 1; st["hunt_n"] += bool(lone); st["hl_n"] += not own and not lone
+        for t in keep + rest:
+            st["hl_done"][t] = [now, mv[t]]
+    return posted
 
 
 def send(text):
@@ -759,8 +848,8 @@ def main():
     if st["day"] != today:
         st.update(day=today, count=0, night=0, news=0, moves=0, movers={}, vip={})
     if st.get("lab_day") != today:
-        st.update(lab_day=today, ai_n=0, coin_n=0)
-    for k0, v0 in (("ai_hits", {}), ("coin_heads", {}), ("coins", {}), ("gh", {}), ("night", 0), ("news", 0), ("moves", 0), ("vip", {})):
+        st.update(lab_day=today, ai_n=0, hl_n=0, hunt_n=0)
+    for k0, v0 in (("ai_hits", {}), ("gh", {}), ("hl", []), ("hl_done", {}), ("hl_n", 0), ("hunt_n", 0), ("hunted", {}), ("buzz", {}), ("lex", {}), ("looked", {}), ("night", 0), ("news", 0), ("moves", 0), ("vip", {})):
         st.setdefault(k0, v0)
     st["posted"] = [p for p in st["posted"] if now - p["t"] < 24 * 3600]
     slow = now - st.get("slow_t", 0) >= SLOW_EVERY
@@ -783,7 +872,9 @@ def main():
                 continue
             seen.add(key); seen_order.append(key)
             if fresh(e, now):
+                buzz_note(st, e.get("title", ""), url, now)
                 note_ai(st, e.get("title", ""), e.get("link", ""), url, now)
+                hl_note(st, e.get("title", ""), e.get("link", ""), calendar.timegm(e.get("published_parsed") or e.get("updated_parsed")), url, now)
             c = classify(e.get("title", ""), re.sub("<[^>]+>", " ", e.get("summary", "")), url)
             if not c:
                 continue
@@ -825,53 +916,9 @@ def main():
         return any(same_story(w, set(p["w"]), k, tuple(p["k"])) for p in st["posted"])
 
     alerts = []
-    # 3) MOVER alerts: price first, then attach the headline that explains it.
-    #    3+ names moving the same way at once = one GROUP MOVE post (the Nov 27 PQC pattern), not 10 posts.
-    def why(t):
-        hits = [s for s in stories if t in s[0]["tick"]]
-        for s in sorted(hits, key=lambda s: s[0]["kind"] not in ("RUMOR", "DEAL")):
-            return s[0]["title"]
-        for p in st["posted"]:
-            if t in p.get("tick", []):
-                return p["title"]
-        if t in st["heads"]:
-            return st["heads"][t][1]
-        return "no headline found yet (check for rumors)"
-    allmv = movers() if slow else {}
-    due = vip_due(allmv, st["vip"])
-    if due:
-        alerts.append((100, ping(list(due)) + vip_text(due, why), None, None, None, "vip"))
-    mv = {t: v for t, v in allmv.items() if t not in VIP and st["movers"].get(t) != ("up" if v[0] > 0 else "down")}
-    for side, arrow in (("up", "▲"), ("down", "▼")):
-        group = sorted([(t, v) for t, v in mv.items() if (v[0] > 0) == (side == "up")], key=lambda x: -abs(x[1][0]))
-        if len(group) >= 3:
-            names = ", ".join(f"${t} {arrow}{abs(v[0])}%" for t, v in group[:8])
-            alerts.append((30, f"{ping([t for t, _ in group])}🔥 **{len(group)} STOCKS YOU WATCH MOVED {'UP' if side == 'up' else 'DOWN'} TOGETHER** · {names}\n"
-                               f"**In plain words:** when several related stocks move at once, it's usually one theme or story lifting (or sinking) the whole group.\n"
-                               f"↳ Why (top headline): {next((why(t) for t, _ in group if not why(t).startswith('no headline')), max(([v[0], v[1]] for k, v in st['heads'].items() if k.startswith('theme:')), default=[0, 'no headline found yet (check for rumors)'])[1])[:200]}\n↳ Often a theme rotation or a story still building: check for rumors",
-                           None, [t for t, _ in group], side, "move"))
-        else:
-            for t, (pct, px, pace) in group:
-                alerts.append((10 + abs(pct) + (10 if t in HOLDINGS else 0), ping([t]) + eli5_mover(t, pct, px, pace, why(t)),
-                               None, [t], side, "move"))
-
-    # 3b) MARKET MOVER alerts: big moves in names NOT on the watch list (new themes, overreactions elsewhere)
-    for t, (pct, px, pace, capb, nm) in (market_movers() if slow else {}).items():
-        side = "up" if pct > 0 else "down"
-        if st["movers"].get(t) == side:
-            continue
-        arrow = "▲" if pct > 0 else "▼"
-        alerts.append((min(19, 8 + abs(pct) / 2),
-                       "🌐 " + eli5_mover(t, pct, px, pace, quick_headline(t), f" · {nm}, ${capb}B company you don't watch yet"),
-                       None, [t], side, "move"))
-
     # 4) SCOOP alerts: credible early stories, posted before the stock moves
     for c, w, k, n, link in stories:
         if is_scoop(c, n) and not already(w, k):
-            tag = {1: "STAGE 1 · rumor", 2: "STAGE 2 · credible leak", 3: "STAGE 3 · official"}[c["stage"]]
-            emoji = {"RUMOR": "🟠", "THEME": "🟣", "DEAL": "🟢", "RISK": "🔴"}[c["kind"]]
-            tick = " ".join(f"${t}" for t in c["tick"]) or (c["theme"] or c["giant"])
-            extra = " · ".join(x for x in [c["money"], f"{n} sources" if n > 1 else "", "soft wording" if c["soft"] else ""] if x)
             alerts.append((5 + n + (3 - c["tier"]) + (3 if c["kind"] == "RUMOR" else 0)
                            + (15 if c["kind"] == "RUMOR" and c["stage"] == 2 else 0)
                            + (15 if any(t in HOLDINGS for t in c["tick"]) else 0)
@@ -887,16 +934,27 @@ def main():
     room = len(chosen)
     for _, text, story, t, side, kind in chosen:
         send(text + "\n_Unverified auto-alert. Research only._")
-        if kind == "vip":
-            st["vip"].update({tk: v[0] for tk, v in due.items()})
-        for tk in (t or []):
-            st["movers"][tk] = side
         if story:
             w, k, tick, title = story
             st["posted"].append({"t": now, "w": sorted(w), "k": list(k), "tick": tick, "title": title})
+    # 5a) HEADLINE -> WHO IS MOVING: the main product. Prices every 4-5 minutes.
+    if slow or now - st.get("hl_t", 0) >= 240:
+        st["hl_t"] = now
+        for part, job in (("hunt", lambda: hunt(st, now)), ("new themes", lambda: new_themes(st, now, today))):
+            try:
+                if part != "hunt" or now - st.get("hunt_t", 0) >= 540:
+                    if part == "hunt":
+                        st["hunt_t"] = now
+                    job()
+            except Exception as e:
+                print(part, "error", str(e)[:160])
+        try:
+            print("headline moves posted", headline_watch(st, now), "watching", len(st["hl"]))
+        except Exception as e:
+            print("headline watch error", str(e)[:160])
     # 5b) AI LAB + CRYPTO WATCH (own budget)
     try:
-        lab_and_coin_watch(st, now, today)
+        lab_watch(st, now, today)
     except Exception as e:
         print("lab/coin error", str(e)[:120])
     # 6) SQUEEZE WATCH (own budget). A failure here must never stop the news alerts.
