@@ -1,12 +1,12 @@
 # AUTO SCANS (Sako, Dec 12): runs the deterministic scans and posts results to Discord, so Claude's runs only read them.
-# Modes: midday (ignition + bottom checklist) · preclose (overreaction + ignition + bottom) · close (levels + bottom + divergence + retest + flow; Fri adds base watch)
+# Modes: midday (ignition + bottom checklist) · preclose (overreaction + ignition + bottom) · close (levels + bottom + divergence + retest + flow + news tracker; Fri adds base watch)
 import subprocess, sys, os, json, datetime as dt, requests
 H = os.path.dirname(os.path.abspath(__file__))
 HOOK = os.environ.get('SCANS_WEBHOOK', ''); PING = os.environ.get('PING_USER_ID', '')
 mode = sys.argv[1] if len(sys.argv) > 1 else 'close'
 et = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) - dt.timedelta(hours=5)
 plan = {'midday': ['ignition.py', 'bottom.py'], 'preclose': ['od2.py', 'ignition.py', 'bottom.py'],
-        'close': ['levels.py', 'bottom.py', 'divergence.py', 'retest.py', 'flow.py'] + (['basewatch.py'] if et.weekday() == 4 else [])}[mode]
+        'close': ['levels.py', 'bottom.py', 'divergence.py', 'retest.py', 'flow.py', 'news_tracker.py'] + (['basewatch.py'] if et.weekday() == 4 else [])}[mode]
 parts, alerts = [], []
 for s in plan:
     try:

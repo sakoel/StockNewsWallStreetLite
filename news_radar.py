@@ -30,7 +30,7 @@ MARKET_MIN_CAP = 2e9      # ...market cap at least $2B (skips pump-and-dump micr
 MARKET_VOL_MULT = 2.0     # ...and volume pace at least this x the 3-month average
 MAX_MARKET_MOVERS = 3     # at most this many outside names per run (biggest moves first)
 
-HOLDINGS = "NVDA GOOG META TTWO DRAM AXTI IREN".split()     # pings when these move or have a scoop
+HOLDINGS = "NVDA GOOG META DRAM AXTI IREN".split()     # pings when these move or have a scoop
 BASKET = ("MRVL LITE COHR CBRS ANT ASTS FLY OKLO SYM LEU FRMI BE FCEL TSLA SPCX INTC ISRG SYK ADSK SPGI AVGO TSM MU AMD "
           "NBIS CRWV LAES ARQQ BTQ QUBT IONQ RGTI QBTS PANW ZS CRWD NET FTNT OKTA BAH LDOS ALAB CRDO AAOI VRT GEV CEG "
           "VST SMR RKLB MDB DELL ORCL MSFT AMZN "

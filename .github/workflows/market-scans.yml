@@ -43,6 +43,7 @@ jobs:
           git add scans/bottom_log.csv || true
           git add scans/divergence_log.csv || true
           git add scans/retest_watch.csv || true
+          git add scans/news_track.csv || true
           git commit -m "scan log" || echo "nothing to commit"
           git pull --rebase || true
           git push || true
