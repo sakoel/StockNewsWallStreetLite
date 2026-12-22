@@ -77,9 +77,24 @@ CHECKS = [
     ("reverse split handled", n.squeeze_result(PAPER, bars * 10, split)["d3"] == -20.0),
     ("text fits Discord", len(n.squeeze_text("XRX", n.pick_squeezes([XQ], 160)["XRX"], {}, False, 1, "x" * 300)) < 1900),
 ]
+# Dec 22 replay: closes/volume of the day the radar missed ANT and IREN
+DAY = {"ANT": (-7.2, 137.85, 0.8), "IREN": (-8.6, 12.34, 1.0), "AXTI": (-15.0, 34.58, 1.2), "NVDA": (-4.6, 134.93, 0.6), "NBIS": (-6.0, 1.0, 1.1)}
+hit = {t: v for t, v in DAY.items() if n.is_mover(t, v[0], v[2])}
+def _st(**k): return {**dict(count=0, night=0, news=0, moves=0), **k}
+_a = lambda score, kind: (score, "x", None, None, None, kind)
+junk = [_a(9, "news")] * 10
+CHECKS += [
+    ("ANT, IREN, AXTI fire on normal volume; NVDA -4.6% and NBIS do not", set(hit) == {"ANT", "IREN", "AXTI"}),
+    ("no repeat at the same level", not n.vip_due(hit, {t: v[0] for t, v in hit.items()})),
+    ("repeat after 4 more points", list(n.vip_due({"IREN": (-9.1, 1, 1)}, {"IREN": -5.0})) == ["IREN"]),
+    ("vip posts even with every budget used", len(n.pick_alerts([_a(100, "vip")], _st(count=99, news=99, moves=99, night=99), True, False)) == 1),
+    ("junk news capped before the open", len(n.pick_alerts(junk, _st(), True, True)) == 3),
+    ("used-up news budget does not block price moves", len(n.pick_alerts([_a(15, "move")], _st(count=8, news=8), True, False)) == 1),
+    ("vip text fits Discord", len(n.vip_text({t: (-12.3, 1234.56, 10.1) for t in n.VIP}, lambda t: "x" * 300)) < 1900),
+]
 for name, ok in CHECKS:
     fails += not ok
-    print("OK  " if ok else "FAIL", "squeeze:", name)
+    print("OK  " if ok else "FAIL", "check:", name)
 TOTAL = len(CASES) + 1 + len(CHECKS)
 print(f"\n{TOTAL - fails}/{TOTAL} passed")
 raise SystemExit(1 if fails else 0)

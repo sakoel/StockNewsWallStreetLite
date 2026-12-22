@@ -19,6 +19,10 @@ MAX_ALERTS_PER_DAY = 12   # market-hours budget (8:00-16:30 ET weekdays)
 MAX_OVERNIGHT = 4         # nights/weekends: only the best few, so the day budget is never eaten before the open
 PRIORITY_SCORE = 20       # holdings, GROUP MOVES, credible (stage 2) rumors: always post, even if the budget is used
 HARD_CAP_PER_DAY = 25     # absolute ceiling, so priority alerts can never spam
+# Dec 22 (ANT -7%, IREN -9% missed): your stocks and the big names have their own alert. No volume rule, no daily limit.
+VIP_STEP = 4.0            # alert again only after the move grows by this many more points
+MAX_NEWS_PER_DAY = 8      # headline alerts (deals, themes, small rumors) have their own budget, so junk can't block price alerts...
+MAX_NEWS_PREMARKET = 3    # ...and at most this many of them before the 9:30 open
 PING_USER_ID = os.environ.get("PING_USER_ID", "")
 # Dec 19: always-on server mode. On the server the radar runs every ~60s; the fast sources (wires, SEC, Nvidia) are read
 # every run, the slow/heavy ones (Yahoo per-ticker, Google News, Reddit, price movers) only every RADAR_SLOW_EVERY seconds
@@ -49,6 +53,8 @@ BASKET = ("MRVL LITE COHR CBRS ANT ASTS FLY OKLO SYM LEU FRMI BE FCEL TSLA SPCX 
           "AAL UAL DAL JBLU ALK ULCC BKNG EXPE TZOO RFIL MRAM DMRC AUID IDN "
           # Dec 22: paper / offline-records theme (second-order names of the cyberattack wave), $2B+ only
           "IRM HPQ PBI").split()
+BIG = "ANT MSFT AMZN TSLA SPCX AVGO TSM MU AMD ORCL INTC PANW CRWD".split()   # market-moving names: always alert on 5%+
+VIP = HOLDINGS + BIG
 WATCH = HOLDINGS + BASKET
 NAMES = {"nvidia": "NVDA", "alphabet": "GOOG", "google": "GOOG", "meta platforms": "META", "take-two": "TTWO",
          "axt inc": "AXTI", "iren": "IREN", "marvell": "MRVL", "lumentum": "LITE", "coherent": "COHR", "cerebras": "CBRS",
@@ -242,7 +248,7 @@ def is_scoop(c, n_sources):
     if c["kind"] == "THEME":
         return credible
     if c["kind"] == "DEAL":
-        return bool(c["tick"]) and ((c["tier"] == 1 and bool(c["money"]) and not c["soft"]) or c.get("big", False))  # $100M+ announced deal counts even if worded "collaboration"
+        return bool(c["tick"]) and ((c["tier"] == 1 and money_value(MONEY.search(c["money"])) >= 1e7 and not c["soft"]) or c.get("big", False))  # $100M+ announced deal counts even if worded "collaboration"
     if c["kind"] == "RISK":
         return c["tier"] <= 2 and any(t in HOLDINGS for t in c["tick"])
     return False
@@ -302,6 +308,55 @@ def same_story(a, b, ka, kb):
 
 
 # ------------------------------------------ prices ------------------------------------------
+def is_mover(t, pct, pace):
+    return abs(pct) >= MOVE_PCT and (t in VIP or pace >= VOL_MULT)
+
+
+def vip_due(mv, last):
+    """VIP names to post now: first time past MOVE_PCT, after another VIP_STEP points, or when the direction flips."""
+    due = {}
+    for t, v in mv.items():
+        if t in VIP and (t not in last or (v[0] > 0) != (last[t] > 0) or abs(v[0]) >= abs(last[t]) + VIP_STEP):
+            due[t] = v
+    return due
+
+
+def vip_text(due, why):
+    rows = []
+    for t, (pct, px, pace) in sorted(due.items(), key=lambda x: (x[0] not in HOLDINGS, -abs(x[1][0]))):
+        rows.append(f"{'📈' if pct > 0 else '📉'} **${t} {'UP' if pct > 0 else 'DOWN'} {abs(pct)}%** · ${px} · {pace}x volume"
+                    f"{' · 👜 **you own this**' if t in HOLDINGS else ''}\n↳ {why(t)[:120]}")
+    return "🚨 **BIG MOVES IN YOUR STOCKS / MAJOR NAMES**\n" + "\n".join(rows[:8]) + (
+        "\nAlso: " + ", ".join(f"${t} {due[t][0]:+}%" for t in sorted(due, key=lambda t: (t not in HOLDINGS, -abs(due[t][0])))[8:]) if len(due) > 8 else "")
+
+
+def pick_alerts(alerts, st, market, premarket):
+    """Which alerts get posted. Kinds: vip (no limit), move (price), news (headline)."""
+    chosen = []
+    for a in sorted(alerts, key=lambda a: -a[0]):
+        kind = a[5]
+        if kind == "vip":
+            chosen.append(a); continue
+        if sum(x[5] != "vip" for x in chosen) >= MAX_ALERTS_PER_RUN or st["count"] >= HARD_CAP_PER_DAY:
+            continue
+        if a[0] < PRIORITY_SCORE:
+            if not market:
+                if st["night"] >= MAX_OVERNIGHT:
+                    continue
+            elif kind == "news":
+                if st["news"] >= (MAX_NEWS_PREMARKET if premarket else MAX_NEWS_PER_DAY):
+                    continue
+            elif st["moves"] >= MAX_ALERTS_PER_DAY:
+                continue
+        chosen.append(a)
+        st["count"] += 1
+        if not market:
+            st["night"] += 1
+        else:
+            st["news" if kind == "news" else "moves"] += 1
+    return chosen
+
+
 def movers():
     """Watched tickers moving >= MOVE_PCT on >= VOL_MULT x normal volume pace (regular session)."""
     try:
@@ -323,7 +378,7 @@ def movers():
                 continue                                                 # no bar for today yet (pre-market / closed)
             prev, last, vol = df.Close.iloc[-2], df.Close.iloc[-1], df.Volume.iloc[-1]
             pct, pace = 100 * (last / prev - 1), vol / (df.Volume.iloc[-21:-1].mean() * mins / 390)
-            if abs(pct) >= MOVE_PCT and pace >= VOL_MULT:
+            if is_mover(t, pct, pace):
                 out[t] = (round(pct, 1), round(float(last), 2), round(pace, 1))
         except Exception:
             continue
@@ -542,8 +597,9 @@ def main():
     seen, today, now = set(st["seen"]), (dt.datetime.utcnow() - dt.timedelta(hours=5)).date().isoformat(), time.time()
     seen_order = list(st["seen"])                  # oldest first; new keys are appended so the cap drops the OLDEST
     if st["day"] != today:
-        st.update(day=today, count=0, night=0, movers={})
-    st.setdefault("night", 0)
+        st.update(day=today, count=0, night=0, news=0, moves=0, movers={}, vip={})
+    for k0, v0 in (("night", 0), ("news", 0), ("moves", 0), ("vip", {})):
+        st.setdefault(k0, v0)
     st["posted"] = [p for p in st["posted"] if now - p["t"] < 24 * 3600]
     slow = now - st.get("slow_t", 0) >= SLOW_EVERY
     if slow:
@@ -617,7 +673,11 @@ def main():
         if t in st["heads"]:
             return st["heads"][t][1]
         return "no headline found yet (check for rumors)"
-    mv = {t: v for t, v in (movers() if slow else {}).items() if st["movers"].get(t) != ("up" if v[0] > 0 else "down")}
+    allmv = movers() if slow else {}
+    due = vip_due(allmv, st["vip"])
+    if due:
+        alerts.append((100, ping(list(due)) + vip_text(due, why), None, None, None, "vip"))
+    mv = {t: v for t, v in allmv.items() if t not in VIP and st["movers"].get(t) != ("up" if v[0] > 0 else "down")}
     for side, arrow in (("up", "▲"), ("down", "▼")):
         group = sorted([(t, v) for t, v in mv.items() if (v[0] > 0) == (side == "up")], key=lambda x: -abs(x[1][0]))
         if len(group) >= 3:
@@ -625,11 +685,11 @@ def main():
             alerts.append((30, f"{ping([t for t, _ in group])}🔥 **{len(group)} STOCKS YOU WATCH MOVED {'UP' if side == 'up' else 'DOWN'} TOGETHER** · {names}\n"
                                f"**In plain words:** when several related stocks move at once, it's usually one theme or story lifting (or sinking) the whole group.\n"
                                f"↳ Why (top headline): {next((why(t) for t, _ in group if not why(t).startswith('no headline')), max(([v[0], v[1]] for k, v in st['heads'].items() if k.startswith('theme:')), default=[0, 'no headline found yet (check for rumors)'])[1])[:200]}\n↳ Often a theme rotation or a story still building: check for rumors",
-                           None, [t for t, _ in group], side))
+                           None, [t for t, _ in group], side, "move"))
         else:
             for t, (pct, px, pace) in group:
                 alerts.append((10 + abs(pct) + (10 if t in HOLDINGS else 0), ping([t]) + eli5_mover(t, pct, px, pace, why(t)),
-                               None, [t], side))
+                               None, [t], side, "move"))
 
     # 3b) MARKET MOVER alerts: big moves in names NOT on the watch list (new themes, overreactions elsewhere)
     for t, (pct, px, pace, capb, nm) in (market_movers() if slow else {}).items():
@@ -639,7 +699,7 @@ def main():
         arrow = "▲" if pct > 0 else "▼"
         alerts.append((min(19, 8 + abs(pct) / 2),
                        "🌐 " + eli5_mover(t, pct, px, pace, quick_headline(t), f" · {nm}, ${capb}B company you don't watch yet"),
-                       None, [t], side))
+                       None, [t], side, "move"))
 
     # 4) SCOOP alerts: credible early stories, posted before the stock moves
     for c, w, k, n, link in stories:
@@ -650,27 +710,21 @@ def main():
             extra = " · ".join(x for x in [c["money"], f"{n} sources" if n > 1 else "", "soft wording" if c["soft"] else ""] if x)
             alerts.append((5 + n + (3 - c["tier"]) + (3 if c["kind"] == "RUMOR" else 0)
                            + (15 if c["kind"] == "RUMOR" and c["stage"] == 2 else 0)
-                           + (15 if any(t in HOLDINGS for t in c["tick"]) else 0),
+                           + (15 if any(t in HOLDINGS for t in c["tick"]) else 0)
+                           + (15 if c["kind"] == "THEME" and re.search(r"\b(house|senate|congress|president|trump)\b", c["title"].lower())
+                              and re.search(r"\b(pass(es|ed)?|signs?|signed|vetoe?[sd]?|approves?)\b", c["title"].lower()) else 0),
                            ping(c['tick']) + eli5_scoop(c, n, link),
-                           (w, k, c["tick"], c["title"]), None, None))
+                           (w, k, c["tick"], c["title"]), None, None, "news"))
 
     # 5) post within budgets
-    alerts.sort(key=lambda a: -a[0])
     et = dt.datetime.utcnow() - dt.timedelta(hours=5)
     market = et.weekday() < 5 and (8, 0) <= (et.hour, et.minute) <= (16, 30)
-    chosen = []
-    for a in alerts:
-        if len(chosen) >= MAX_ALERTS_PER_RUN or st["count"] >= HARD_CAP_PER_DAY:
-            break
-        priority = a[0] >= PRIORITY_SCORE
-        if priority or (market and st["count"] - st["night"] < MAX_ALERTS_PER_DAY) or (not market and st["night"] < MAX_OVERNIGHT):
-            chosen.append(a)
-            st["count"] += 1
-            if not market:
-                st["night"] += 1
+    chosen = pick_alerts(alerts, st, market, (et.hour, et.minute) < (9, 30))
     room = len(chosen)
-    for _, text, story, t, side in chosen:
+    for _, text, story, t, side, kind in chosen:
         send(text + "\n_Unverified auto-alert. Research only._")
+        if kind == "vip":
+            st["vip"].update({tk: v[0] for tk, v in due.items()})
         for tk in (t or []):
             st["movers"][tk] = side
         if story:
