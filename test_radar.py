@@ -1,3 +1,4 @@
+import re
 """Fixed test set of real headlines. Run `python test_radar.py` before changing settings; every line must say OK."""
 import os
 os.environ.setdefault("DISCORD_WEBHOOK", "")
@@ -164,6 +165,20 @@ CHECKS += [
     ("card ends with a Claude chat link that points to the RUNBOOK and that never says what he owns", _card["description"].endswith(")**") and "claude.ai/new?q=News%20alert%20on%20ALAB" in _card["description"] and "[Claude chat](" in _card["description"] and "RUNBOOK" in _card["description"] and " " not in n.ask_claude(dict(ticks=["NVDA"], title="A (b) c", src="📰 News", link="https://x.y")) and "own" not in n.ask_claude(dict(ticks=["NVDA"], title="A", src="📰 News", link="https://x.y")).lower()),
     ("card stays inside Discord's limit", len(n.build_card(dict(ticks=[], title="t(" * 200, link="https://x.y/" + "z" * 180, summ="word " * 900, src="📰 News", tag="X", color=1))["description"]) < 4096),
     ("card says where it came from", _card["author"]["name"] == "📄 Press release · DEAL · 17:00 ET, 2 min ago"),
+]
+n.NAME2T.update({"agenus": "AGEN", "viatris": "VTRS"}); _nm = lambda x: n.headline_ticks(x)[0]
+_st = dict(ai_hits={}, ai_n=0, hl_done={}, buzz={})
+for _t in ("Zcash surges 25%, bitcoin edges higher after Anthropic publishes post-quantum research notes - The Block", "Bitcoin jumps about 6% after Anthropic posts Claude's post-quantum crypto notes - Reuters", "Bitcoin jumps after Anthropic publishes notes - CNBC"):
+    n.note_ai(_st, _t, "l", "x", 1000); n.buzz_note(_st, _t, "x", 1000)
+CHECKS += [
+    ("'Chief Portfolio Strategy Officer' is not Strategy (MSTR)", "MSTR" not in _nm("Agenus Appoints Tanya Lewis as Chief Portfolio Strategy and Operations Officer - Business Wire")),
+    ("board appointments are ignored", not _hl("Boost Run Appoints CME Group Director Kathryn Benesh to Board of Directors - Business Wire")),
+    ("everyday words are never a new theme", not {"jumps", "security", "bitcoin"} & (set(_st["buzz"]) - {"bitcoin"})),
+    ("rare words still can be", not any(n.everyday(w) for w in ("antimony", "zcash", "hantavirus", "perovskite", "stablecoin"))),
+    ("one AI-lab post per story", len(n.ai_alerts(_st, 1000, "d")) == 1),
+    ("FDA approval posts without a dollar amount", n.is_scoop(n.classify("Viatris Receives FDA Approval of KLADGLO for Adults with Acute Pain", "", "prnewswire"), 1)),
+    ("loan headline recognised", bool(re.search(n.LOAN, "Marcus Corporation Announces $300 Million Amended and Restated Credit Agreement", re.I))),
+    ("SEC reader always carries a contact", "@" in n.SEC_UA),
 ]
 n.filing_text, n.cap_of = _real[:2]; n.CIK2T.clear(); n.CIK2T.update(_real[2])
 for name, ok in CHECKS:

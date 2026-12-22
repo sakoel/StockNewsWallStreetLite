@@ -103,11 +103,14 @@ GNEWS = ['"sources say" (acquisition OR merger OR deal OR stake)', '"people fami
          'Anthropic (publishes OR research OR launches OR releases OR finds)', 'OpenAI (publishes OR research OR launches OR releases OR finds)',
          'Zcash OR "privacy coin" OR "bitcoin jumps" OR "bitcoin plunges"',
          'site:businesswire.com (NYSE OR Nasdaq) (agreement OR contract OR acquire OR order)',
+         'site:globenewswire.com (NYSE OR Nasdaq) (agreement OR contract OR acquire OR approval)', 'site:coindesk.com',
          'cyberattacks companies (WSJ OR Reuters OR Bloomberg OR CNBC)']   # Dec 22: the WSJ "printing records on paper" miss
 # =============================================================================================
 
 WEBHOOK = os.environ.get("DISCORD_WEBHOOK", "")
-SEC_UA = os.environ.get("SEC_UA", "news-radar contact@example.com")
+SEC_UA = os.environ.get("SEC_UA") or "news-radar"
+if "@" not in SEC_UA:      # sec.gov refuses readers without a contact address (Dec 22: the server had none, so every filing was missed)
+    SEC_UA += " sakoel@users.noreply.github.com"
 STATE_FILE, ARCHIVE = "state.json", "headlines.csv"
 SEEN_MAX = 20000   # headline memory; was sorted()[-8000:], which dropped random keys so old headlines came back as new every run
 FEEDS = (["https://nvidianews.nvidia.com/releases.xml",
@@ -151,6 +154,12 @@ COMMON = set("advance private immersion virginia jacobs series sports funding ro
              "network networks enterprise enterprises advanced applied premier pacific atlantic western eastern northern southern "
              "central america alpha beta delta gamma omega summit legacy liberty freedom pioneer frontier vision future nexus "
              "matter matters block square match booking public select simply better genius rocket opendoor upstart realty "
+             "people here home team city hope post nice perfect happen star bill sound paid washington ball track opportunity coffee click customers strategy honest "
+             "hello citizens joint pool tiny orange crown pattern origin grab wise highway founder waters dave awareness winners root decent angle frequency "
+             "graham stem intelligent opera weed peoples employers lion noble outdoor gravity emerging icon mechanics eagle embassy banner interface rogers "
+             "enhanced fold quantum sierra cheer authentic fossil brady noah crane nova reliability glow vince landmark porch merchants princeton bark dana maiden "
+             "reliance lindsay eclipse pony megan forge greene catalyst compass flex strive deluxe perimeter rafael snail repay kirby hawkins bandwidth fuse "
+             "brunswick crypto "
              "republic popular prudential progressive principal sprouts guess express children kraft visa ford".split())
 
 
@@ -288,7 +297,7 @@ def is_scoop(c, n_sources):
         # Dec 22: with no stock named, it must come from a real outlet (not a press release) and touch a topic we can trade
         return credible and bool(c["tick"] or ((c["tier"] == 2 or c.get("src") == "🏛️ Government" or n_sources >= 3) and headline_ticks(c["title"])[2]))
     if c["kind"] == "DEAL":
-        return bool(c["tick"]) and ((c["tier"] == 1 and money_value(MONEY.search(c["money"])) >= 1e7 and not c["soft"]) or c.get("big", False))  # $100M+ announced deal counts even if worded "collaboration"
+        return bool(c["tick"]) and ((c["tier"] <= 2 and bool(re.search(BIG_EVENT, low))) or (c["tier"] == 1 and money_value(MONEY.search(c["money"])) >= 1e7 and not c["soft"]) or c.get("big", False))  # $100M+ announced deal counts even if worded "collaboration"
     if c["kind"] == "RISK":
         return c["tier"] <= 2 and any(t in HOLDINGS for t in c["tick"])
     return False
@@ -576,11 +585,15 @@ def note_ai(st, title, link, srcl, now):
 def ai_alerts(st, now, today):
     st["ai_hits"] = {k: v for k, v in st["ai_hits"].items() if now - v["t"] < 12 * 3600}      # one alert per sector per 12h
     out = []
-    for sec, h in st["ai_hits"].items():
+    hits = sorted(st["ai_hits"].items(), key=lambda x: (x[1]["ticks"][0] not in COINSET, -len(x[1]["src"])))
+    for sec, h in hits:
         strong = len(h["src"]) >= 2 or re.search(TIER2, " ".join(h["src"]))
         if h["done"] or not strong or st["ai_n"] >= AI_MAX_PER_DAY:
             continue
-        h["done"] = True; st["ai_n"] += 1
+        h["done"] = True
+        if any(t in st.get("hl_done", {}) for t in h["ticks"][:2]) or any(o is not h and o["done"] and len(words(o["title"]) & words(h["title"])) >= 3 for _, o in hits):
+            continue                                  # same story was already posted
+        st["ai_n"] += 1
         out.append(f"🤖 **AI LAB NEWS · {sec}** · {len(h['src'])} source{'s' if len(h['src']) > 1 else ''}\n**What happened:** {h['title'][:200]}\n"
                    f"**In plain words:** a big AI company did something in this area. Stocks and coins tied to it can jump or drop within minutes.\n"
                    f"**Tied to it:** {' '.join('$' + t for t in h['ticks'])}\n↳ {h['link']}")
@@ -741,6 +754,8 @@ def hl_note(st, title, link, pub, srcl, now, about=None, theme=None, summ=""):
     low = title.lower().strip()
     if re.search(JUNK.replace(r"|tokens\b", ""), low) or "sec.gov" in srcl or "reddit" in srcl:
         return
+    if re.search(r"\b(appoints?|appointed|names? .{3,60} (as|to)|joins? .{3,40} board|board of directors)\b|declares? .*(dividend|distribution)|conference call|to present at|webinar", low) and not re.search(r"\bceo\b|chief executive", low):
+        return                                        # routine company housekeeping never explains a move
     named, topic, tied = headline_ticks(title)
     if about and about not in named:
         named = [about] + named[:3]
@@ -829,10 +844,368 @@ PLAINWORDS = set("market markets stock stocks shares trump china today week year
                  "investors trading technology business health science research study power energy money deal latest plan plans".split())
 
 
+EVERYDAY = set((
+    "aaron abandon abandoned abbey abilities ability able aboard abortion about above abraham abroad absence absent absolute absolutely absorbed abstract absurd abundance abuse abused abusive "
+    "academic academy accent accept acceptable acceptance accepted accepting accepts access accessed accessible accessories accident accidentally accidents accommodate accommodation accompanied "
+    "accompanying accomplish accomplished accordance according accordingly account accountability accountable accounting accounts accuracy accurate accurately accusations accused achieve achieved "
+    "achievement achievements achieving acid acids acknowledge acknowledged acoustic acquire acquired acquisition acre acres across acted acting action actions activated active actively activist "
+    "activists activities activity actor actors actress acts actual actually acute adam adams adapt adaptation adapted added addiction adding addition additional additionally address addressed "
+    "addresses addressing adds adelaide adequate adjacent adjust adjusted adjustment admin administered administration administrative administrator administrators admiral admire admission admit "
+    "admits admitted adopt adopted adoption adorable adrian adult adults advance advanced advances advancing advantage advantages adventure adventures adverse advertising advice advise advised "
+    "adviser advisor advisory advocacy advocate advocates aerial aesthetic affair affairs affect affected affecting affection affects affiliate affiliated afford affordable afghanistan afraid "
+    "africa african after aftermath afternoon afterwards again against aged agencies agency agenda agent agents ages aggregate aggression aggressive aging agree agreed agreement agreements agrees "
+    "agricultural agriculture ahead aids aimed aiming aims aircraft aired airline airlines airplane airport airports alabama alan alarm alaska albeit albert alberta album albums alcohol alcoholic "
+    "alert alex alexander alfred algorithm alice alien aliens alike alive allah allegations alleged allegedly allen alley alliance allied allies allow allowance allowed allowing allows ally "
+    "almost alone along alongside alot alpha already alright also alter altered alternate alternative alternatives although altitude altogether aluminum alumni always amanda amateur amazed "
+    "amazing amazon ambassador amber ambition ambitious ambulance amen amendment america american americans amid ammunition among amongst amount amounts amsterdam anal analysis analyst analyzed "
+    "anatomy ancestors anchor ancient anderson andre andrea andrew andrews android andy angel angela angeles angels anger angle angles angry animal animals animated animation anime ankle anna "
+    "anne annie anniversary announce announced announcement announces announcing annoyed annoying annual annually anonymous another answer answered answering answers anthem anthony anti "
+    "anticipated antique antonio anxiety anxious anybody anymore anyone anything anytime anyway anyways anywhere apart apartment apartments apologies apologize apology apparent apparently appeal "
+    "appealing appeals appear appearance appearances appeared appearing appears appetite apple apples applicable applicants application applications applied applies apply applying appointed "
+    "appointment appointments appreciate appreciated appreciation approach approached approaches approaching appropriate approval approve approved approximately apps april arab arabia arabic "
+    "arbitrary arch architect architects architectural architecture archive archives arctic area areas arena argentina arguably argue argued argues arguing argument arguments arise arizona "
+    "arkansas armed armies armor arms armstrong army arnold around arrange arranged arrangement arrangements array arrest arrested arrival arrive arrived arrives arriving arrow arsenal arthur "
+    "article articles artificial artillery artist artistic artists arts artwork ashamed ashes ashley asia asian aside asked asking asks asleep aspect aspects assault assembled assembly assess "
+    "assessed assessment asset assets asshole assigned assignment assignments assist assistance assistant assisted assists associate associated associates association associations assume assumed "
+    "assuming assumption assumptions assure assured asylum athens athlete athletes athletic atlanta atlantic atmosphere atomic attached attachment attack attacked attacking attacks attempt "
+    "attempted attempting attempts attend attendance attended attending attention attitude attitudes attorney attorneys attract attracted attraction attractions attractive attributed attributes "
+    "auction audience audiences audio audit august aunt austin australia australian austria authentic author authorities authority authorized authors autism auto automated automatic automatically "
+    "automobile automotive autonomous autonomy autumn availability available avenue average averaged aviation avoid avoided avoiding awake award awarded awards aware awareness away awesome awful "
+    "awhile awkward axis babe babies baby bachelor back backed background backing backs backup backwards backyard bacon bacteria badge badly bags bail bailey bait bake baked baker baking balance "
+    "balanced ball ballet balloon ballot balls baltimore banana band bands bang bangladesh bank banking bankruptcy banks banned banner baptist barack barbara barcelona bare barely bargain bark "
+    "barn barnes baron barrel barrier barriers barry bars base baseball based basement bases basic basically basin basis basket basketball bass bastard batch bath bathroom batman batteries "
+    "battery battle battlefield battles beach beaches beam bean beans bear beard bearing bears beast beat beaten beating beatles beats beautiful beautifully beauty became because become becomes "
+    "becoming bedroom beds beef been beer beers bees before began begging begin beginning begins begun behalf behave behavior behavioral behaviors behaviour behind beijing being beings belfast "
+    "belgium belief beliefs believe believed believes believing bell bells belly belong belonged belonging belongs beloved below belt bench bend beneath beneficial benefit benefits benjamin "
+    "bennett bent berkeley berlin bernard bernie berry beside besides best beta beth bets better betting betty between beverly beyond bias bible biblical bicycle biden bids bigger biggest bike "
+    "bikes bill billboard billion billions bills billy binary binding biography biological biology bird birds birmingham birth birthday bishop bitch bite bits bitter bizarre black blacks blade "
+    "blades blah blair blake blame blamed blaming blank blanket blast bleeding blend bless blessed blessing blew blind block blocked blocking blocks blog blogger blogs blonde blood bloody bloom "
+    "blow blowing blown blows blue blues blunt board boarding boards boat boats bobby bodies body bold bolt bomb bomber bombing bombs bond bonds bone bones bonus boobs book booked booking books "
+    "boom boost boot booth boots border borders bore bored boring boris born borrow borrowed boss bosses boston both bother bothered bottle bottles bottom bought bounce bound boundaries boundary "
+    "bout bowl bowling boxes boxing boyfriend boys brad bradley brady brain brains brake brakes branch branches brand brandon brands brass brave brazil brazilian breach bread break breakdown "
+    "breakfast breaking breaks breast breasts breath breathe breathing breed breeding breeze brett brian brick bride bridge bridges brief briefly brigade bright brighton brilliant bring bringing "
+    "brings brisbane bristol britain british broad broadcast broadcasting broader broadway broke broken broker bronze brooklyn brooks bros brother brotherhood brothers brought brown browns "
+    "browser bruce brush brussels brutal bryan bubble buck bucket bucks buddhist buddy budget buffalo bugs build builder building buildings builds built bulgaria bulk bull bullet bullets bulls "
+    "bullshit bully bullying bump bunch bundle bunny burden bureau burger burial buried burke burn burned burning burns burnt burst bury buses bush business businesses businessman bust busy "
+    "butler butt butter butterfly button buttons buyer buyers buying buys buzz cabin cabinet cable cables cafe cage cake cakes calculate calculated calculations calendar california call called "
+    "calling calls calm calories cambridge came camera cameras cameron camp campaign campaigns campbell camping camps campus canada canadian canadians canal cancel canceled cancelled cancer "
+    "candidate candidates candle candy cannon cannot canon cant canvas canyon capabilities capability capable capacity cape capital capitalism capitol caps captain capture captured carbon card "
+    "cardiff cardinal cards care cared career careers careful carefully cares cargo caribbean caring carl carlos carnival carol carolina caroline carpet carriage carried carrier carriers carries "
+    "carry carrying cars carson cart carter cartoon carved case cases casey cash casino cast casting castle casual casualties catalog catalogue catch catches catching categories category "
+    "cathedral catherine catholic cats cattle caught cause caused causes causing caution cave cease ceiling celebrate celebrated celebrating celebration celebrations celebrities celebrity cell "
+    "cells cellular celtic cement cemetery censorship census cent center centered centers central centre centres cents centuries century ceremony certain certainly certificate certification "
+    "certified chad chain chains chair chairman chairs challenge challenged challenges challenging chamber chambers champ champagne champion champions championship championships chan chance "
+    "chancellor chances change changed changes changing channel channels chaos chapel chapter chapters character characteristic characteristics characterized characters charge charged charges "
+    "charging charitable charity charles charlie charlotte charm charming chart charter charts chase chasing chat cheap cheaper cheat cheated cheating check checked checking checks cheek cheer "
+    "cheers cheese chef chelsea chemical chemicals chemistry chen cherry chess chest chicago chick chicken chicks chief chiefs child childhood children chile chill chin china chinese chip chips "
+    "chocolate choice choices choir choose choosing chorus chose chosen chris christ christian christianity christians christine christmas christopher chrome chronic chuck church churches "
+    "cigarette cigarettes cincinnati cinema circle circles circuit circular circulation circumstances circus cited cities citing citizen citizens citizenship city civic civil civilian civilians "
+    "civilization claim claimed claiming claims claire clan clarify clarity clark clarke clash class classes classic classical classics classification classified classroom clause clay clean "
+    "cleaned cleaner cleaning clear clearance cleared clearing clearly clerk cleveland clever click clicking client clients cliff climate climb climbed climbing clinic clinical clinton clip clips "
+    "clock close closed closely closer closes closest closet closing closure cloth clothes clothing cloud clouds clown club clubs clue cluster clutch coach coaches coaching coal coalition coast "
+    "coastal coat cocaine cock cocktail coconut code codes coffee cognitive cohen coin coincidence coins coke cold cole colin collaboration collapse collapsed collar colleague colleagues collect "
+    "collected collecting collection collections collective collector college colleges collins collision colombia colonel colonial colonies colony color colorado colored colors colour coloured "
+    "colours columbia columbus column columns combat combination combine combined combining come comeback comedian comedy comes comfort comfortable comic comics coming command commander commands "
+    "comment commentary commented comments commerce commercial commission commissioned commissioner commit commitment committed committee committees committing commodity common commonly commons "
+    "commonwealth communicate communication communications communist communities community comp compact companies companion company comparable compare compared comparing comparison compassion "
+    "compatible compelling compensation compete competent competing competition competitive competitors compilation compiled complain complained complaining complaint complaints complete "
+    "completed completely completing completion complex complexity compliance complicated complications compliment comply component components composed composer composite composition compound "
+    "compounds comprehensive comprises comprising compromise computer computers computing conceived concentrate concentrated concentration concept concepts concern concerned concerning concerns "
+    "concert concerts conclude concluded conclusion conclusions concrete condemned condition conditioning conditions conduct conducted conducting conference conferences confession confidence "
+    "confident confidential configuration confirm confirmation confirmed conflict conflicts confused confusing confusion congrats congratulations congress congressional congressman conjunction "
+    "connect connected connecticut connecting connection connections conscience conscious consciousness consecutive consensus consent consequence consequences consequently conservation "
+    "conservative conservatives consider considerable considerably consideration considered considering considers consist consisted consistency consistent consistently consisting consists console "
+    "conspiracy constant constantly constitute constitution constitutional construct constructed construction consult consultant consultation consulting consume consumed consumer consumers "
+    "consuming consumption contact contacted contacts contain contained container containers containing contains contemporary content contents contest context continent continental continually "
+    "continue continued continues continuing continuous continuously contract contracted contractor contractors contracts contrary contrast contribute contributed contributing contribution "
+    "contributions control controlled controller controlling controls controversial controversy convenience convenient convention conventional conversation conversations conversion convert "
+    "converted convicted conviction convince convinced convincing cook cooked cookie cookies cooking cool cooler cooling cooper cooperation cooperative coordination coordinator cope copies cops "
+    "copy copyright coral cord core corn corner corners corp corporate corporation corporations corps correct corrected correction correctly correlation correspondence correspondent corresponding "
+    "corridor corrupt corruption cost costa costly costs costume costumes cottage cotton couch cough could council councils counsel counseling count counted counter counties counting countless "
+    "countries country countryside counts county coup couple coupled couples coupon courage course courses court courtesy courts cousin cousins cover coverage covered covering covers covid cowboy "
+    "cowboys cows crack cracked cracking cracks craft craig crane crap crash crashed crashes crazy cream create created creates creating creation creative creativity creator creature creatures "
+    "credibility credit credited credits creek creepy crew crews cricket cried cries crime crimes criminal criminals crisis criteria critic critical critically criticism criticized critics crop "
+    "crops cross crossed crosses crossing crowd crowded crowds crown crucial crude cruel cruise crush crushed cruz crying crystal cuba cuban cubs cult cultural culture cultures cunt cups cure "
+    "curiosity curious currency current currently curriculum curry curse curtain curtis curve curves custody custom customer customers customs cute cuts cutting cyber cycle cycles cycling "
+    "cylinder czech daddy daily dairy dakota dale dallas damage damaged damages damaging dame damn damned dance dancer dancers dancing danger dangerous dangers daniel danish danny dare dark "
+    "darker darkness darling dash data database date dated dates dating daughter daughters dave david davies davis dawn days dead deadline deadly deaf deal dealer dealers dealing deals dealt dean "
+    "dear death deaths debate debates debris debt debts debut decade decades deceased december decent decide decided decides deciding decision decisions deck declaration declare declared decline "
+    "declined decorated decrease decreased dedicated dedication deemed deep deeper deeply deer default defeat defeated defence defend defendant defendants defended defender defenders defending "
+    "defense defensive deficit define defined defines defining definitely definition degree degrees delaware delay delayed delays delegates delegation delete deleted delhi deliberately delicate "
+    "delicious delight delighted deliver delivered delivering delivers delivery delta demand demanded demanding demands demo democracy democrat democratic democrats demographic demon demons "
+    "demonstrate demonstrated demonstrates demonstration denial denied denmark dennis dense density dental dentist denver deny denying department departments departure depend dependent depending "
+    "depends deployed deployment deposit deposits depot depressed depression depth deputy derby derek derived descent describe described describes describing description descriptions desert "
+    "deserve deserved deserves design designated designed designer designers designing designs desirable desire desired desires desk desktop desperate desperately despite destination destiny "
+    "destroy destroyed destroying destruction destructive detail detailed details detect detected detection detective detention determination determine determined determining detroit devastating "
+    "develop developed developer developers developing development developments develops device devices devil devoted diabetes diagnosed diagnosis diagram dial dialogue diameter diamond diamonds "
+    "diana diary dick dictionary didnt died diego dies diesel diet differ difference differences different differently difficult difficulties difficulty digging digital dignity dimension "
+    "dimensional dimensions dining dinner diplomatic direct directed directing direction directions directly director directors directory dirt dirty disabilities disability disabled disagree "
+    "disappear disappeared disappointed disappointing disappointment disaster disc discharge discipline disclosure discount discover discovered discovery discretion discrimination discuss "
+    "discussed discusses discussing discussion discussions disease diseases disgusting dish dishes disk dislike dismiss dismissed disney disorder disorders display displayed displays disposal "
+    "dispute disputes dissolved distance distant distinct distinction distinctive distinguish distinguished distracted distress distributed distribution district districts disturbing ditch dive "
+    "diverse diversity divide divided divine diving division divisions divorce divorced dock doctor doctors doctrine document documentary documentation documented documents dodge dodgers does "
+    "doesnt dogs doing doll dollar dollars dolphins domain dome domestic dominant dominate dominated donald donate donated donation donations done donor dont door doors dope dose double doubled "
+    "doubles doubt doubts doug dough douglas down download downs downtown dozen dozens draft drafted drag dragged dragon dragons drain drake drama dramatic dramatically drank draw drawing "
+    "drawings drawn draws dream dreaming dreams dress dressed dresses dressing drew dried drill drilling drink drinking drinks drive driven driver drivers drives driving drop dropped dropping "
+    "drops drought drove drug drugs drum drums drunk dual dubai dublin duck ducks dude dudes duke dull dumb dump dumped duncan duration during dust dutch duties duty dying dylan dynamic dynamics "
+    "dynasty each eager eagle eagles earl earlier earliest early earn earned earning earnings ears earth earthquake ease easier easiest easily east easter eastern easy eaten eating eats ebay echo "
+    "economic economics economies economist economy eddie edge edges edinburgh edit edited editing edition editions editor editorial editors educate educated education educational edward edwards "
+    "effect effective effectively effectiveness effects efficiency efficient effort efforts eggs egypt egyptian eight eighth either elaborate elder elderly elect elected election elections "
+    "electoral electric electrical electricity electronic electronics elegant element elementary elements elephant elevated elevation elevator eleven eligible eliminate eliminated elimination "
+    "elite elizabeth ellen ellis else elsewhere email emails embarrassed embarrassing embassy embedded embrace emerge emerged emergency emerging emily emissions emma emotion emotional emotionally "
+    "emotions emperor emphasis empire employ employed employee employees employer employers employment empty enable enabled enables enabling encounter encountered encounters encourage encouraged "
+    "encouraging endangered ended ending endless endorsed ends enemies enemy energy enforce enforcement engage engaged engagement engaging engine engineer engineering engineers engines england "
+    "english enhance enhanced enjoy enjoyable enjoyed enjoying enjoys enormous enough enrolled enrollment ensure ensuring enter entered entering enterprise enterprises enters entertaining "
+    "entertainment enthusiasm entire entirely entities entitled entity entrance entrepreneur entrepreneurs entries entry envelope environment environmental environments epic episode episodes "
+    "equal equality equally equation equipment equipped equity equivalent erected eric error errors escape escaped escort especially espn essay essays essence essential essentially essex "
+    "establish established establishing establishment estate estates esteem estimate estimated estimates eternal ethical ethics ethnic euro europe european europeans evaluate evaluation evans "
+    "even evening event events eventually ever every everybody everyday everyone everything everywhere evidence evident evil evolution evolved exact exactly exam examination examine examined "
+    "examining example examples exams exceed excellence excellent except exception exceptional exceptions excess excessive exchange exchanges excited excitement exciting excluded excluding "
+    "exclusive exclusively excuse excuses execute executed execution executive executives exercise exercises exhausted exhibit exhibited exhibition exist existed existence existing exists exit "
+    "exotic expand expanded expanding expansion expect expectation expectations expected expecting expects expedition expense expenses expensive experience experienced experiences experiencing "
+    "experiment experimental experiments expert expertise experts explain explained explaining explains explanation explicit explicitly exploration explore explored explorer exploring explosion "
+    "explosive export exports expose exposed exposure express expressed expressing expression expressions extend extended extending extends extension extensive extensively extent exterior "
+    "external extra extract extraordinary extreme extremely eyed eyes fabric fabulous face facebook faced faces facial facilitate facilities facility facing fact factor factories factors factory "
+    "facts faculty fade fail failed failing fails failure failures fair fairly fairy faith faithful fake fall fallen falling falls false fame familiar families family famous fancy fans fantastic "
+    "fantasy fare farewell farm farmer farmers farming farms farther fascinating fashion fashioned fast faster fastest fatal fate father fathers fatigue fault favor favorable favorite favorites "
+    "favour favourite fear feared fears feast feat feature featured features featuring february federal federation feed feedback feeding feeds feel feeling feelings feels fees feet fell fellow "
+    "fellowship felt female females feminine feminism feminist fence ferguson ferrari ferry festival festivals fever fewer fiber fiction fictional field fields fierce fifa fifteen fifth fifty "
+    "fight fighter fighters fighting fights figure figured figures file filed files filing fill filled filling film filmed filming films filter filters final finale finally finals finance "
+    "finances financial financially financing find finding findings finds fine finest finger fingers finish finished finishes finishing finland fire firearms fired fires firing firm firmly firms "
+    "first fiscal fish fisher fishing fist fitness fits fitted fitting five fixed fixing flag flags flame flames flash flat flavor flaws fled fleet flesh flew flexibility flexible flies flight "
+    "flights flip float floating flood flooding floor floors florence florida flour flow flower flowers flowing flows fluid flying focus focused focuses focusing fold folk folks follow followed "
+    "followers following follows fond food foods fool foolish fools foot footage football forbidden force forced forces forcing ford forecast forehead foreign foreigners forest forests forever "
+    "forget forgetting forgive forgiveness forgot forgotten fork form formal formally format formation formed former formerly forming forms formula fort forth fortunate fortunately fortune forty "
+    "forum forums forward fossil foster fought foul found foundation foundations founded founder founding fountain four fourteen fourth fraction fragile frame framed frames framework france "
+    "franchise francis francisco frank franklin frankly fraud freak freaking fred frederick free freed freedom freely freeze freezing freight french frequency frequent frequently fresh freshman "
+    "friday fridge fried friend friendly friends friendship fringe frog from front frontier frost frozen fruit fruits frustrated frustrating frustration fuck fucked fuckin fucking fucks fuel "
+    "fulfill full fully function functional functioning functions fund fundamental funded funding funds funeral funny furious furniture further furthermore fury fusion future gabriel gain gained "
+    "gaining gains galaxy galleries gallery gambling game gameplay games gaming gang gaps garage garbage garcia garden gardens garlic gary gasoline gate gates gather gathered gathering gauge gave "
+    "gaza gear gender gene general generally generate generated generating generation generations generator generic generous genes genesis genetic geneva genius genocide genre gentle gentleman "
+    "gentlemen gently genuine genuinely geographic geographical geography geometry george georgia german germans germany gesture gets getting ghana ghost ghosts giant giants gibson gift gifted "
+    "gifts gilbert ginger girl girlfriend girls give given gives giving glad glance glasgow glass glasses glen glenn global globe glorious glory gloves glow goal goals goat goddamn goddess gods "
+    "goes goin going gold golden golf gone gonna good goodbye goodness goods google gordon gorgeous gosh gospel gossip gotta gotten governance governed governing government governmental "
+    "governments governor governors grab grabbed grace grade grades gradually graduate graduated graduates graduation graham grain grammar grand grande grandfather grandma grandmother "
+    "grandparents grandson granite grant granted grants graph graphic graphics grasp grass grateful gratitude grave graves gravity gray great greater greatest greatly greece greek green greens "
+    "greg gregory grew grey grid grief griffin grind grinding grip grocery gross ground grounds group groups grove grow growing grown grows growth guarantee guaranteed guard guardian guards guess "
+    "guessing guest guests guidance guide guided guidelines guides guild guilt guilty guinea guitar gulf guns guys habit habitat habits hack hacking haha hail hair half halfway hall halloween "
+    "halls halt hamilton hammer hampshire hand handbook handed handful handle handled handles handling hands handsome handy hang hanging hannah happen happened happening happens happier happily "
+    "happiness happy harassment harbor harbour hard hardcore harder hardest hardly hardware hardy harm harmful harmony harold harper harris harrison harry harsh hart harvard harvest harvey hate "
+    "hated hates hatred hats haul haunted have haven having hawaii hawks hayes hazard head headache headed header heading headline headlines headphones headquarters heads heal healing health "
+    "healthcare healthy hear heard hearing heart hearts heat heated heather heating heaven heavier heavily heavy hebrew heck heels height heights heir held helen helicopter hell hello helmet help "
+    "helped helpful helping helps hence henderson henry herald herbert here heritage hero heroes heroin hers herself hidden hide hiding high higher highest highlight highlighted highlights highly "
+    "highway highways hike hiking hilarious hill hillary hills himself hindu hint hints hire hired hiring hispanic historian historic historical historically history hitler hits hitting hobby "
+    "hockey hold holder holders holding holdings holds hole holes holiday holidays holland hollow holly hollywood holmes holocaust holy home homeland homeless homer homes hometown homework honda "
+    "honest honestly honesty honey hong honor honored honors honour hood hook hooked hope hoped hopefully hopes hoping hopkins horizon horizontal horn horrible horror horse horses hospital "
+    "hospitality hospitals host hostage hosted hostile hosting hosts hotel hotels hottest hour hours house household households houses housing houston howard however http https hudson huge hugh "
+    "hughes hull human humanitarian humanity humans humble humor hundred hundreds hung hungary hunger hungry hunt hunter hunters hunting hurricane hurry hurt hurting hurts husband hybrid hydrogen "
+    "hype hypothesis icon iconic idaho idea ideal ideas identical identification identified identify identifying identity ideology idiot idiots idol ignorance ignorant ignore ignored ignoring "
+    "illegal illegally illinois illness illusion illustrated illustration illustrations image images imagination imagine imagined imaging immediate immediately immense immigrant immigrants "
+    "immigration immune immunity impact impacts imperial implement implementation implemented implementing implications implied implies import importance important importantly imported imports "
+    "impose imposed impossible impress impressed impression impressive imprisonment improve improved improvement improvements improving inability inappropriate incentive incentives inch inches "
+    "incident incidents inclined include included includes including inclusion inclusive income incoming incomplete incorporate incorporated incorrect increase increased increases increasing "
+    "increasingly incredible incredibly indeed independence independent independently index india indian indiana indians indicate indicated indicates indicating indication indicator indie "
+    "indigenous indirect individual individually individuals indonesia indonesian indoor induced industrial industries industry inequality inevitable inevitably infant infantry infected infection "
+    "infections infinite inflation influence influenced influences influential info inform informal information informed infrastructure ingredients inhabitants inherited initial initially "
+    "initiated initiative initiatives injection injured injuries injury inner innings innocent innovation innovative input inquiry insane insects insert inside insight insights insist insisted "
+    "inspection inspector inspiration inspire inspired inspiring instagram install installation installed instance instances instant instantly instead instinct institute institution institutional "
+    "institutions instruction instructions instructor instrument instrumental instruments insult insurance intact intake integral integrated integration integrity intel intellectual intelligence "
+    "intelligent intend intended intense intensity intensive intent intention intentions inter interact interaction interactions interactive interest interested interesting interests interface "
+    "interfere interference interim interior intermediate internal international internationally internet interpretation interpreted interrupted intersection interstate intervention interview "
+    "interviewed interviews intimate into introduce introduced introducing introduction invasion invented invention inventory invest invested investigate investigated investigating investigation "
+    "investigations investigators investing investment investments investor investors invisible invitation invite invited inviting involve involved involvement involves involving iowa ipad iphone "
+    "iran iranian iraq iraqi ireland irish iron irony irrelevant isaac isis islam islamic island islands isnt isolated isolation israel israeli issue issued issues italian italy item items itself "
+    "itunes ivan ivory jack jacket jackie jackson jacob jail jake jamaica james jamie jane janet january japan japanese jason java jazz jealous jean jeans jeff jefferson jeffrey jennifer jenny "
+    "jeremy jerk jerry jersey jerusalem jesse jessica jesus jets jewelry jewish jews jimmy joan jobs joel joey john johnny johnson join joined joining joins joint joke jokes joking jonathan jones "
+    "jordan jose joseph josh joshua journal journalism journalist journalists journals journey joyce juan judge judged judgement judges judging judgment judicial judiciary juice julia julian "
+    "julie july jump jumped jumping jumps junction june jungle junior junk jurisdiction jury just justice justified justify justin juvenile kane kansas karen karl karma kate katie keen keep "
+    "keeper keeping keeps keith kelly kennedy kenneth kenny kent kentucky kenya kept kerry kevin keyboard keys khan kick kicked kicking kicks kidding kidnapped kidney kids kill killed killer "
+    "killers killing kills kind kinda kindly kindness kinds king kingdom kings kirk kiss kissed kissing kitchen kitty knee knees knew knife knight knights knock knocked knocking know knowing "
+    "knowledge known knows kong korea korean kurt kyle label labeled labels labor laboratory labour lack lacking lacks ladder ladies lads lady laid lake lakers lakes lamb lame lamp lance land "
+    "landed landing landlord landmark lands landscape lane lanes lang language languages lanka laptop large largely larger largest larry laser last lasted lasting lasts late lately later latest "
+    "latin latter laugh laughed laughing laughs laughter launch launched launches launching laundry laura lauren lawn lawrence laws lawsuit lawyer lawyers layer layers laying layout lazy lead "
+    "leader leaders leadership leading leads leaf league leagues leak leaked leaks lean leaning leap learn learned learning learnt lease least leather leave leaves leaving lebanon lebron lecture "
+    "lectures leeds left legacy legal legally legend legendary legends legion legislation legislative legislature legit legitimate legs leicester leisure lemon lend lending length lengths lengthy "
+    "lens leon leonard lesbian leslie less lesser lesson lessons lethal lets letter letters letting level levels leverage levy lewis lgbt liability liable liam liar liberal liberals liberation "
+    "liberty libraries library licence license licensed licensing lied lies lieutenant life lifestyle lifetime lift lifted lifting light lighter lighting lightly lightning lights like liked "
+    "likelihood likely likes likewise liking lily lime limit limitations limited limiting limits lincoln linda line linear lined lines lineup lining link linked linking links linux lion lions "
+    "lips liquid liquor lisa list listed listen listened listening listing listings lists literacy literally literary literature litigation little live lived lively liver liverpool lives living "
+    "lloyd lmao load loaded loading loads loan loans lobby local locally locals locate located location locations lock locked locker locks lodge logan logic logical logistics logo london lone "
+    "lonely long longer longest look looked looking looks loop loose lord lords lose loser loses losing loss losses lost lots lottery loud louis louise louisiana lounge love loved lovely lover "
+    "lovers loves loving lower lowered lowest loyal loyalty lucas luck luckily lucky lucy luis luke lunch lung lungs luther luxury lying lynch lynn lyrics machine machinery machines made madison "
+    "madness madrid magazine magazines magic magical magnetic magnificent magnitude maid mail main maine mainland mainly mainstream maintain maintained maintaining maintains maintenance majesty "
+    "major majority make maker makers makes makeup making malaysia malcolm male males mall mama manage managed management manager managers manages managing manchester mandate mandatory manga "
+    "manhattan manila manipulation mankind manner manning mansion manual manuel manufacture manufactured manufacturer manufacturers manufacturing manuscript many maple mapping maps marathon "
+    "marble marc march marco marcus margaret margin maria marie marijuana marine marines mario maritime mark marked marker market marketing markets marking marks marriage marriages married marry "
+    "mars marsh marshal marshall martha martial martin marvel mary maryland mask masks mason mass massachusetts massacre massage masses massive master masters match matched matches matching mate "
+    "material materials mates math mathematical mathematics matrix matt matter matters matthew mature maturity maximum maya maybe mayor meal meals mean meaning meaningful means meant meantime "
+    "meanwhile measure measured measurement measurements measures measuring meat mechanical mechanics mechanism mechanisms medal medals media median medical medicare medication medicine medieval "
+    "meditation mediterranean medium meet meeting meetings meets mega melbourne melt member members membership meme memorable memorial memories memory memphis mental mentally mention mentioned "
+    "mentions mentor menu mercedes merchandise merchant merchants mercury mercy mere merely merger merit mess message messages messed messenger messy metal metals meter meters method methods "
+    "metres metric metro metropolitan mexican mexico miami mice michael michelle michigan mickey micro microsoft middle midfielder midnight midst might mighty migrants migration mike milan mild "
+    "mile miles military militia milk mill miller million millions mills milwaukee mind minded minds mindset mine mineral minerals miners mines mini minimal minimum mining minister ministers "
+    "ministry minneapolis minnesota minor minorities minority mins mint minus minute minutes miracle mirror miserable misery misleading miss missed misses missile missiles missing mission "
+    "missions mississippi missouri mistake mistaken mistakes mistress mitch mitchell mixed mixing mixture mobile mobility mock mode model modeling models moderate modern modes modest modified "
+    "module moisture molecular molecules molly moment moments momentum mommy moms monday monetary money monica monitor monitoring monk monkey monkeys monroe monster monsters montana montgomery "
+    "month monthly months montreal monument mood moon moore moral morality more moreover morgan morning morris morrison mortal mortality mortgage moscow moses mosque moss most mostly mother "
+    "mothers motion motivated motivation motive motor motorcycle motors mount mountain mountains mounted mounting mouse mouth move moved movement movements moves movie movies moving much muhammad "
+    "multi multiple mumbai munich municipal murder murdered murders murphy murray muscle muscles museum museums music musical musician musicians muslim muslims must mutual myself mysterious "
+    "mystery myth nail nails naked name named namely names naming nancy narrative narrow nasa nashville nasty nathan nation national nationalist nationals nations nationwide native nato natural "
+    "naturally nature naval navigation navy nazi nazis ncaa near nearby nearest nearly neat nebraska necessarily necessary necessity neck necklace need needed needing needle needs negative "
+    "negotiate negotiations neighbor neighborhood neighborhoods neighboring neighbors neighbourhood neighbours neil neither nelson nephew nerve nerves nervous nest netflix netherlands network "
+    "networking networks neutral nevada never nevertheless newcastle newer newest newly news newspaper newspapers newton next nice nicely niche nicholas nick nickname nicole nigeria nigerian "
+    "night nightmare nights nike nina nine ninja nintendo ninth nixon noah noble nobody node noise nominated nomination nominee none nonetheless nonprofit nonsense noon nope norm normal normally "
+    "norman north northeast northern northwest norway norwegian nose notable notably note noted notes nothing notice noticed notices notification noting notion nova novel novels november nowadays "
+    "nowhere nude number numbers numerous nurse nursery nurses nursing nutrition nuts oakland oath obama obamacare object objective objectives objects obligation obligations obscure observation "
+    "observations observe observed observer obsessed obsession obstacles obtain obtained obtaining obvious obviously occasion occasional occasionally occasions occupation occupied occupy occur "
+    "occurred occurring occurs ocean october odds offence offended offense offensive offer offered offering offers office officer officers offices official officially officials offset offshore "
+    "often ohio oils okay oklahoma older oldest olds olive oliver olympic olympics once ones ongoing onion online only ontario onto open opened opener opening openly opens opera operate operated "
+    "operates operating operation operational operations operative operator operators opinion opinions opponent opponents opportunities opportunity oppose opposed opposing opposite opposition "
+    "optical optimal optimistic option optional options oral orange orbit orchestra order ordered ordering orders ordinary oregon organ organic organisation organisations organised organization "
+    "organizations organize organized organizing organs orientation oriented origin original originally origins orlando orleans orthodox oscar other others otherwise ottawa ought ours ourselves "
+    "outcome outcomes outdoor outer outfit outlet outlets outline outlined outlook output outs outside outstanding outta oval oven over overall overcome overhead overnight overseas overtime "
+    "overview overwhelmed overwhelming owed owen owned owner owners ownership owns oxford oxygen pace pacific pack package packages packaging packed packing packs page pages paid pain painful "
+    "paint painted painter painting paintings pair pairs pakistan pakistani palace pale palestine palestinian palm palmer panama panel panels panic pants papa paper papers para parade paradise "
+    "paragraph parallel parameters parent parenting parents paris parish park parked parker parking parks parliament parliamentary part partial partially participants participate participated "
+    "participating participation particle particles particular particularly parties partly partner partners partnership parts party pass passage passed passenger passengers passes passing passion "
+    "passionate passive passport password past pasta paste pastor patch patches patent path pathetic paths patience patient patients patrick patriots patrol pattern patterns paul pause paying "
+    "payment payments pays peace peaceful peak peaks peanut pearl peer peers penalties penalty pencil pending peninsula penis penn pennsylvania penny pension people peoples pepper perceived "
+    "percent percentage perception perfect perfection perfectly perform performance performances performed performers performing performs perhaps period periods permanent permanently permission "
+    "permit permits permitted perry persistent person personal personalities personality personally personnel persons perspective perspectives perth peru pete peter peterson petition petroleum "
+    "pets petty pharmaceutical pharmacy phase phenomenon phil philadelphia philip philippines phillips philosophical philosophy phoenix phone phones photo photograph photographer photographs "
+    "photography photos phrase phrases physical physically physician physicians physics piano pick picked picking picks pickup pics picture pictures piece pieces pierce pierre pigs pile pill "
+    "pillow pills pilot pilots pine pink pioneer pipe pipeline pipes pirate pirates piss pissed pistol pitch pittsburgh pity pizza place placed placement places placing plague plain plains plan "
+    "plane planes planet planets planned planning plans plant planted plants plasma plastic plate plates platform platforms platinum play played player players playing playoff playoffs plays "
+    "playstation plaza plea pleasant please pleased pleasure pledge plenty plot plug plus pocket pockets podcast poem poems poet poetry point pointed pointing pointless points poison pokemon "
+    "poker poland polar pole poles police policies policy polish polite political politically politician politicians politics poll polls pollution pond pool pools poor poorly pope popped pops "
+    "popular popularity population populations porch pork porn port portable portal porter portfolio portion portions portland portrait portraits portrayed ports portugal portuguese pose position "
+    "positions positive positively possess possessed possession possibilities possibility possible possibly post postal posted poster posters posting posts potato potatoes potential potentially "
+    "potter pound pounds pour pouring poverty powder powell power powered powerful powers practical practically practice practices practicing praise praised pray prayer prayers praying precious "
+    "precise precisely precision predict predicted prediction predictions prefer preference preferences preferred pregnancy pregnant preliminary premier premiere premises premium prep preparation "
+    "preparations prepare prepared preparing prescribed prescription presence present presentation presented presenting presents preservation preserve preserved presidency president presidential "
+    "presidents press pressed pressing pressure pressures prestigious presumably pretend pretending pretty prevent prevented preventing prevention prevents preview previous previously prey price "
+    "priced prices pricing pride priest priests primarily primary prime prince princess princeton principal principle principles print printed printer printing prints prior priorities priority "
+    "prison prisoner prisoners privacy private privately privilege prize prizes probability probably probe problem problematic problems procedure procedures proceed proceeded proceedings proceeds "
+    "process processed processes processing processor produce produced producer producers produces producing product production productions productive productivity products prof profession "
+    "professional professionals professor professors profile profiles profit profitable profits profound program programme programmes programming programs progress progression progressive "
+    "prohibited project projected projects prominent promise promised promises promising promote promoted promoting promotion promotional prompt prompted prone pronounced proof propaganda proper "
+    "properly properties property prophet proportion proposal proposals propose proposed proposition pros prosecution prosecutor prospect prospective prospects prosperity protect protected "
+    "protecting protection protective protein proteins protest protesters protests protocol proud prove proved proven proves provide provided provider providers provides providing province "
+    "provinces provincial proving provision provisions proximity psychiatric psychological psychology public publication publications publicity publicly publish published publisher publishers "
+    "publishing puerto pull pulled pulling pulls pulse pump punch punish punished punishment punk pupils puppy purchase purchased purchases purchasing pure purely purple purpose purposes purse "
+    "pursue pursued pursuing pursuit push pushed pushing pussy putin puts putting puzzle qualification qualifications qualified qualify qualifying qualities quality quantities quantity quarter "
+    "quarterback quarterly quarters quebec queen queens queensland quest question questioned questioning questions quick quicker quickly quiet quietly quinn quit quite quote quoted quotes rabbit "
+    "race races rachel racial racing racism racist rack radar radiation radical radio radius rage raid raiders raids rail railroad railway railways rain rainbow raise raised raises raising rally "
+    "ralph ranch random randomly randy range ranger rangers ranges ranging rank ranked ranking rankings ranks rape raped rapid rapidly rapper rare rarely rate rated rates rather rating ratings "
+    "ratio rational rats raymond rays reach reached reaches reaching react reaction reactions read reader readers readily reading readings reads ready reagan real realise realised realistic "
+    "reality realize realized realizing really realm rear reason reasonable reasonably reasoning reasons rebecca rebel rebellion rebels rebuild recall recalled receipt receive received receiver "
+    "receives receiving recent recently reception recession recipe recipes recipient recognise recognised recognition recognize recognized recommend recommendation recommendations recommended "
+    "reconstruction record recorded recording recordings records recover recovered recovery recreation recreational recruit recruiting recruitment reds reduce reduced reduces reducing reduction "
+    "reed refer referee reference references referendum referred referring refers reflect reflected reflecting reflection reflects reform reforms refuge refugee refugees refund refuse refused "
+    "refuses refusing regard regarded regarding regardless regards regime regiment region regional regions register registered registration regret regular regularly regulate regulated regulation "
+    "regulations regulatory rehabilitation reid reign reject rejected rejection relate related relating relation relations relationship relationships relative relatively relatives relax relaxed "
+    "relaxing relay release released releases releasing relevant reliability reliable relief relieved religion religions religious rely remain remainder remained remaining remains remarkable "
+    "remarks remember remembered remembering remembers remind reminded reminder reminds remix remote removal remove removed removing renaissance rendered renewable renewed renowned rent rental "
+    "rented repair repairs repeal repeat repeated repeatedly replace replaced replacement replacing replied replies reply report reported reportedly reporter reporters reporting reports represent "
+    "representation representative representatives represented representing represents republic republican republicans reputation request requested requests require required requirement "
+    "requirements requires requiring rescue rescued research researcher researchers reservation reserve reserved reserves reservoir residence resident residential residents resign resignation "
+    "resigned resist resistance resistant resolution resolve resolved resort resource resources respect respected respective respectively respects respond responded responding response responses "
+    "responsibilities responsibility responsible rest restaurant restaurants resting restoration restore restored restricted restrictions result resulted resulting results resume retail retailers "
+    "retain retained retire retired retirement retreat return returned returning returns reunion reuters reveal revealed revealing reveals revelation revenge revenue revenues reverse reversed "
+    "review reviewed reviewing reviews revised revival revolution revolutionary reward rewards reynolds rhetoric rhythm rice rich richard richards richardson richmond rick ricky rico ride rider "
+    "riders rides ridge ridiculous riding rifle right rights riley ring rings riot riots ripped rise risen rises rising risk risks risky ritual rival rivals river rivers road roads roast robbed "
+    "robbery robert roberts robertson robin robinson robust rock rocket rockets rocks rocky rode roger rogers rogue role roles roll rolled roller rolling rolls roman romance romans romantic rome "
+    "ronald roof rookie room rooms roosevelt root roots rope rose roses ross roster rotation rough roughly round rounded rounds route routes routine rows royal rubber rubbish ruby rude rugby ruin "
+    "ruined ruins rule ruled rules ruling rumors runner runners running runs runway rural rush rushed rushing russell russia russian russians ruth ryan sack sacramento sacred sacrifice sadly "
+    "sadness safe safely safer safety saga said sail sailing saint saints sake salad salaries salary sale sales sally salmon salon salt salvation same sample samples samsung samuel sanctions "
+    "sanctuary sand sanders sandwich sandy sang santa sara sarah satan satisfaction satisfied satisfy satisfying saturday sauce saudi savage save saved saves saving savings saying says scale "
+    "scales scam scan scandal scare scared scary scattered scenario scenarios scene scenes schedule scheduled scheme schemes scholar scholars scholarship school schools science sciences "
+    "scientific scientist scientists scope score scored scores scoring scotland scott scottish scout scrap scratch scream screaming screen screening screens screw screwed script scroll sculpture "
+    "seal sealed seals sean search searched searches searching seas season seasonal seasons seat seated seats seattle sebastian second secondary secondly seconds secret secretary secretly secrets "
+    "section sections sector sectors secular secure secured securing securities security seed seeds seeing seek seeking seeks seem seemed seemingly seems seen sees segment segments seized select "
+    "selected selection selective self selfish sell seller selling sells semester semi senate senator senators send sending sends senior seniors sensation sense senses sensible sensitive "
+    "sensitivity sensor sensors sent sentence sentenced sentences sentiment seoul separate separated separately separation sept september sequel sequence sequences sergeant serial series serious "
+    "seriously servant servants serve served server servers serves service services serving session sessions seth sets setting settings settle settled settlement settlements settling setup seven "
+    "seventeen seventh several severe severely sexual sexuality sexually sexy shade shades shadow shadows shaft shake shakespeare shaking shall shallow shame shane shanghai shape shaped shapes "
+    "share shared shareholders shares sharing shark sharks sharon sharp sharply shaw shed sheep sheer sheet sheets sheffield shelf shell shells shelter shepherd sheriff sherman shield shields "
+    "shift shifted shifting shifts shine shining shiny ship shipped shipping ships shirt shirts shit shitty shock shocked shocking shoe shoes shook shoot shooter shooting shoots shop shopping "
+    "shops shore short shortage shorter shortly shorts shot shots should shoulder shoulders shout shouting show showcase showed shower showers showing shown shows shut shuttle siblings sick side "
+    "sided sides siege sierra sigh sight sign signal signals signature signed significance significant significantly signing signs silence silent silicon silk silly similar similarly simon simple "
+    "simply simpson simulation simultaneously since sincerely sing singapore singer singh singing single singles sings sink sins sister sisters site sites sits sitting situated situation "
+    "situations sixteen sixth sixty size sized sizes sketch skies skill skilled skills skin skinny skip skirt skull slam slap slave slavery slaves sleep sleeping sleeve slept slice slide sliding "
+    "slight slightly slim slip slipped slope slot slow slower slowly small smaller smallest smart smarter smartphone smash smell smells smile smiled smiles smiling smith smoke smoked smoking "
+    "smooth snack snacks snake snakes snap sneak snow soap sober soccer social socialism socialist socially societies society socks soda sodium soft software soil solar sold soldier soldiers sole "
+    "solely solid solidarity solo solution solutions solve solved solving some somebody someday somehow someone something sometime sometimes somewhat somewhere song songs sonic sons sony soon "
+    "sooner sophie sophisticated sore sorry sort sorts sought soul souls sound sounded sounding sounds soundtrack soup sour source sources south southeast southern southwest sovereign sovereignty "
+    "soviet space spaces spain spam span spanish spare spark speak speaker speakers speaking speaks special specialist specialists specialized specially specialty species specific specifically "
+    "specifications specified spectacular spectrum speculation speech speeches speed speeds spell spelling spencer spend spending spends spent sphere spice spider spike spin spinal spine spinning "
+    "spiral spirit spirits spiritual spit spite splash split spoke spoken sponsor sponsored sponsors spoon sport sporting sports spot spotlight spots spotted spouse spray spread spreading spring "
+    "springs sprint spurs squad square squeeze stabbed stability stable stack stadium staff stage stages stairs stake stakes stamp stamps stan stance stand standard standards standing stands "
+    "stanford stanley star stare staring stark starring stars start started starter starting starts stat state stated statement statements states static stating station stations statistical "
+    "statistics stats statue status stay stayed staying stays steady steak steal stealing steam steel steep steering stem step stephen stepped stepping steps sterling stern steve steven stevens "
+    "stewart stick sticking sticks stiff still stir stock stocks stole stolen stomach stone stones stood stop stopped stopping stops storage store stored stores stories storm storms story "
+    "straight strain strange stranger strangers strategic strategies strategy straw streak stream streaming streams street streets strength strengthen stress stressed stressful stretch stretched "
+    "stretching strict strictly strike striker strikes striking string strings strip strips stroke strong stronger strongest strongly struck structural structure structures struggle struggled "
+    "struggles struggling stuart stuck student students studied studies studio studios study studying stuff stuffed stunning stunt stupid style styles subject subjected subjects submission submit "
+    "submitted subscribe subscribers subscription subsequent subsequently subsidiary substance substances substantial substantially substitute subtle suburban suburbs subway succeed succeeded "
+    "success successful successfully succession successive successor such suck sucked sucking sucks sudan sudden suddenly sued suffer suffered suffering sufficient sugar suggest suggested "
+    "suggesting suggestion suggestions suggests suicide suit suitable suite suited suits sullivan summary summer summit sums sunday sung sunlight sunny sunset sunshine super superb superhero "
+    "superintendent superior superman supernatural supervision supervisor supplement supplied suppliers supplies supply support supported supporter supporters supporting supportive supports "
+    "suppose supposed supposedly supreme sure surely surf surface surfaces surgeon surgery surgical surplus surprise surprised surprises surprising surprisingly surrender surrounded surrounding "
+    "surveillance survey surveys survival survive survived surviving survivor survivors susan suspect suspected suspects suspended suspension suspicion suspicious sustain sustainable sustained "
+    "swallow swap swear sweat sweden swedish sweep sweet swept swift swim swimming swing swiss switch switched switching switzerland sword sworn sydney symbol symbolic symbols sympathy symptoms "
+    "sync syndrome synthetic syria syrian system systematic systems table tables tablet tablets tackle tactical tactics tail taiwan take taken takes taking tale talent talented talents tales talk "
+    "talked talking talks tall tampa tank tanks tape target targeted targeting targets task tasks taste tastes tattoo taught taxes taxi taxpayer taxpayers taylor teach teacher teachers teaches "
+    "teaching team teammates teams tear tears tech technical technically technique techniques technological technologies technology teddy teen teenage teenager teenagers teens teeth telegraph "
+    "telephone television tell telling tells temperature temperatures temple temporarily temporary tempted tenants tend tendency tender tends tennessee tennis tens tense tension tent tenth tenure "
+    "term terminal terms terrace terrain terrible terribly terrific terrified terrifying territorial territories territory terror terrorism terrorist terrorists terry test testament tested "
+    "testimony testing tests texas text texts texture thai thailand than thank thankful thanks thanksgiving that thats theater theaters theatre thee theft their theirs them theme themed themes "
+    "themselves then theology theoretical theories theory therapeutic therapist therapy there thereafter thereby therefore theres thermal these thesis they thick thief thin thing things think "
+    "thinking thinks third thirds thirteen thirty this thomas thompson thorough thoroughly those thou though thought thoughts thousand thousands thread threads threat threaten threatened "
+    "threatening threats three threshold threw thrilled thriller throat throne through throughout throw throwing thrown throws thrust thumb thunder thursday thus ticket tickets tide tied tier "
+    "ties tiger tigers tight till timber time timeline timely times timing tiny tips tire tired tires tissue titans title titled titles tits toast tobacco today todd toes together toilet tokyo "
+    "told tolerance toll tomato tomatoes tomb tommy tomorrow tone tongue tonight tons tony took tool tools tooth topic topics topped tops torn toronto torture tory toss total totally touch "
+    "touchdown touched touches touching tough tour touring tourism tourist tourists tournament tours toward towards towel tower towers town towns township toxic toyota toys trace traces track "
+    "tracked tracking tracks trade traded trademark traders trades trading tradition traditional traditionally traditions traffic trafficking tragedy tragic trail trailer trails train trained "
+    "trainer training trains traits trans transaction transactions transfer transferred transfers transform transformation transformed transgender transit transition translate translated "
+    "translation transmission transmitted transparency transparent transport transportation transported trap trapped trash trauma travel traveled traveling travelled travelling travels travis "
+    "treasure treasurer treasury treat treated treating treatment treatments treats treaty tree trees trek tremendous trend trends trevor trial trials triangle tribal tribe tribes tribunal "
+    "tribute trick tricks tricky tried tries trigger triggered trilogy trim trinity trio trip triple trips triumph troops trophy tropical trouble troubled troubles troy truck trucks true truly "
+    "trump trunk trust trusted truth trying tube tubes tuesday tuition tumor tune tuned tunnel turkey turkish turn turned turner turning turns turtle tweet tweeted tweets twelve twenty twice twin "
+    "twins twist twisted twitter tyler type types typical typically uber ugly ukraine ukrainian ultimate ultimately ultra umbrella unable unacceptable unaware unbelievable uncertain uncertainty "
+    "uncle unclear uncomfortable uncommon unconscious under undergraduate underground underlying underneath understand understanding understands understood underwater underway underwear "
+    "undoubtedly unemployed unemployment unexpected unfair unfortunate unfortunately unhappy unified uniform uniforms union unions unique unit unite united units unity universal universe "
+    "universities university unknown unless unlike unlikely unlimited unlock unnecessary unstable until unto unusual upcoming update updated updates upgrade upgraded upload uploaded upon upper "
+    "upset upside upstairs urban urge urged urgent usage used useful useless user users uses using usual usually utah utilities utility utterly vacation vaccine vacuum vague valid valley valuable "
+    "value valued values valve vampire vancouver variable variables variation variations varied varies varieties variety various vary varying vast vault vector vegan vegas vegetable vegetables "
+    "vehicle vehicles velocity venezuela venice venture venue venues verbal verdict verified verify verse version versions versus vertical very vessel vessels veteran veterans viable vibe vice "
+    "victim victims victor victoria victorian victory video videos vienna vietnam view viewed viewers viewing views villa village villages villain vince vincent vintage vinyl violated violation "
+    "violations violence violent viral virgin virginia virtual virtually virtue visa visible vision visit visited visiting visitor visitors visits visual vital vitamin vladimir vocal vocals voice "
+    "voices void voltage volume volumes voluntary volunteer volunteers vote voted voter voters votes voting voyage vulnerable wade wage wages wagon waist wait waited waiting wake waking wales "
+    "walk walked walker walking walks wall wallace wallet walls walmart walt walter wang wanna want wanted wanting wants ward warehouse warfare warm warming warn warned warner warning warrant "
+    "warren warrior warriors wars wash washed washing washington waste wasted wasting watch watched watches watching water waters watson wave waves wayne ways weak weaker weakness wealth wealthy "
+    "weapon weapons wear wearing wears weather website websites wedding wednesday weed week weekend weekends weekly weeks weigh weight weights weird welcome welcomed welfare well wells welsh went "
+    "were west western westminster whale what whatever whats whatsoever wheat wheel wheelchair wheels when whenever where whereas wherever whether which while whilst whip whistle white whites "
+    "whoever whole wholesale whom whore whose wicked wide widely wider widespread widow width wife wifi wikipedia wild wilderness wildlife will william williams willie willing wilson wind window "
+    "windows winds wine wing wings winner winners winning wins winston winter wipe wiped wire wireless wisconsin wisdom wise wish wished wishes wishing witch with withdraw withdrawal withdrawn "
+    "within without witness witnessed witnesses wives wizard woke wolf wolves woman women wonder wondered wonderful wondering wonders wont wood wooden woods wool word words wore work worked "
+    "worker workers workforce working workout workplace works workshop workshops world worlds worldwide worn worried worries worry worrying worse worship worst worth worthy would wound wounded "
+    "wounds wrap wrapped wreck wrestling wright wrist write writer writers writes writing writings written wrong wrote xbox yahoo yale yang yankees yard yards yeah year yearly years yelling "
+    "yellow yemen yesterday yield yields yoga york yorkshire young younger youngest your youre yours yourself yourselves youth youtube zealand zero zombie zone zones "
+).split())   # Dec 22: "jumps" and "security" were taken for new themes
+
+
+def everyday(w):
+    """True for an ordinary English word in any form (jump, jumps, jumped, jumping)."""
+    return any(x in EVERYDAY for x in (w, re.sub(r"(s|es|ed|ing|ly)$", "", w), re.sub(r"(d|es|s)$", "", w), re.sub(r"ing$", "e", w), re.sub(r"(ies|ied)$", "y", w)))
+
+
 def buzz_note(st, title, srcl, now):
     src = (title.rsplit(" - ", 1)[1] if " - " in title else re.sub(r"https?://(www\.)?([^/]+).*", r"\2", srcl)).lower()[:40]
     body = title.rsplit(" - ", 1)[0]
     for w in set(re.findall(r"[a-z][a-z\-]{4,}", body.lower())) - PLAINWORDS - STOP:
+        if everyday(w):
+            continue
         b = st["buzz"].setdefault(w, dict(t=now, src=[], title=title[:220]))
         if src not in b["src"] and len(b["src"]) < 8:
             b["src"].append(src)
@@ -858,7 +1231,7 @@ def new_themes(st, now, today):
                 if t in COINSET or (t.isalpha() and t.isupper() and len(t) <= 5):
                     cnt[t] = cnt.get(t, 0) + 1
         ties = [t for t, c in sorted(cnt.items(), key=lambda x: -x[1]) if c >= 2 and t not in ("SPY", "QQQ", "DIA")][:8]
-        if ties:
+        if ties and not headline_ticks(st["buzz"][w]["title"])[1]:      # a headline with a known topic already has its own names
             print("new theme?", w, ties)
             hl_note(st, st["buzz"][w]["title"], "https://news.google.com/search?q=" + requests.utils.quote(w), now, "buzz", now, theme=(f"new topic: {w}", ties))
 
@@ -907,6 +1280,10 @@ def headline_watch(st, now):
     for h, lead, rest, mv in ready:
         # a name already explained is skipped until it moves 5 more points or flips
         lead = [t for t in lead if t not in st["hl_done"] or (mv[t] > 0) != (st["hl_done"][t][1] > 0) or abs(mv[t]) >= abs(st["hl_done"][t][1]) + 5]
+        if not any(t in h["named"] for t in lead):     # only the topic matches: needs a trusted or widely shared story, and names not explained yet
+            lead = [t for t in lead if t not in st["hl_done"]] if h["tier"] <= 2 or h["n"] >= 3 or h["topic"].startswith("new topic") else []
+        elif not any(t in WATCH or t in COINSET for t in lead) and max(abs(mv[t]) for t in lead) < 6:
+            continue                                  # an unwatched stock needs a real move
         own = any(t in HOLDINGS for t in lead)
         if posted >= 4 or not lead or (st["hl_n"] >= HL_PER_DAY and not own):
             continue
@@ -1090,7 +1467,8 @@ ITEMS = {"1.01": ("🟢", "signed an important contract"), "1.02": ("🔴", "an 
          "3.01": ("🔴", "got a warning about its stock-exchange listing"), "3.02": ("🔴", "sold new shares privately (each share owns a bit less)"),
          "4.02": ("🔴", "says its old financial results can't be trusted"), "5.01": ("🟢", "has a new controlling owner"), "5.02": ("⚪", "a top executive or director is changing")}
 SEC_BIG = {"1.03", "1.05", "4.02", "5.01"}   # worth an alert for any company over $2B, not just watched names
-LOAN = r"credit agreement|loan agreement|indenture|senior notes|notes due|term loan|revolving|underwriting agreement|lease agreement|receivables"
+BIG_EVENT = r"fda approv|fda approval|approved by the fda|unsolicited .*(proposal|offer)|to be acquired|to acquire|acquires|definitive (merger )?agreement|merger agreement|tender offer|take.private|added to (the )?(s&p|nasdaq)"
+LOAN = r"credit facility|financing agreement|mortgages?\b|credit agreement|loan agreement|indenture|senior notes|notes due|term loan|revolving|underwriting agreement|lease agreement|receivables"
 SEC_CAPS = {}
 
 
@@ -1240,10 +1618,10 @@ def ago(pub, now):
     return f"{dt.datetime.fromtimestamp(pub, dt.timezone(dt.timedelta(hours=-5))):%H:%M} ET, " + (f"{m} min ago" if m < 90 else f"{m / 60:.0f} hours ago")
 
 
-SOURCES = [("SEC filings", r"type=8-K"), ("SEC share sales", r"424B5"), ("PR Newswire", r"prnewswire"), ("GlobeNewswire", r"globenewswire"), ("Business Wire", r"feed\.businesswire"),
-           ("Business Wire via Google", r"site%3Abusinesswire"), ("Nvidia newsroom", r"nvidianews"), ("Pentagon contracts", r"war\.gov"), ("FDA", r"fda\.gov"), ("White House", r"whitehouse"),
+SOURCES = [("SEC filings", r"type=8-K"), ("SEC share sales", r"424B5"), ("PR Newswire", r"prnewswire"), ("GlobeNewswire", r"www\.globenewswire"), ("Business Wire", r"feed\.businesswire"),
+           ("Business Wire via Google", r"site%3Abusinesswire"), ("GlobeNewswire via Google", r"site%3Aglobenewswire"), ("CoinDesk via Google", r"site%3Acoindesk"), ("Nvidia newsroom", r"nvidianews"), ("Pentagon contracts", r"war\.gov"), ("FDA", r"fda\.gov"), ("White House", r"whitehouse"),
            ("FTC", r"ftc\.gov"), ("Export rules (Federal Register)", r"federalregister"), ("Google News", r"news\.google.*topic"), ("Yahoo", r"feeds\.finance\.yahoo"), ("CNBC", r"cnbc"),
-           ("CoinDesk", r"coindesk"), ("The Block", r"theblock"), ("Cointelegraph", r"cointelegraph"), ("Decrypt", r"decrypt"), ("Reddit", r"reddit")]
+           ("CoinDesk", r"www\.coindesk"), ("The Block", r"theblock"), ("Cointelegraph", r"cointelegraph"), ("Decrypt", r"decrypt"), ("Reddit", r"reddit")]
 
 
 def source_check(st, now):
@@ -1251,8 +1629,10 @@ def source_check(st, now):
     ok, dead = [], []
     for name, rx in SOURCES:
         last = max([t for u, t in st["feed_ok"].items() if re.search(rx, u)] or [0])
-        (ok if now - last < 86400 else dead).append(name)
-    if dead != st.get("dead"):
+        why = sorted({e for u, e in st["feed_err"].items() if re.search(rx, u) and e})
+        (ok if now - last < 86400 else dead).append(name if now - last < 86400 else f"{name} ({', '.join(why) or 'no answer'})")
+    if [x.split(" (")[0] for x in dead] != [x.split(" (")[0] for x in st.get("dead") or []] or "dead_v2" not in st:
+        st["dead_v2"] = 1
         st["dead"] = dead
         send(f"🔧 **SOURCE CHECK**\n✅ Working ({len(ok)}): {', '.join(ok)}" + (f"\n❌ Not answering: {', '.join(dead)}" if dead else "\nEverything answers."))
 
@@ -1283,7 +1663,7 @@ def gist(text, title="", limit=380):
 
 def describe(d):
     """What is happening, in the source's own opening words: feed summary, then the article itself, then Yahoo's copy of the story."""
-    got = gist(d.get("summ", ""), d["title"])
+    got = "" if "news.google" in d["link"] else gist(d.get("summ", ""), d["title"])     # Google's summary is only a list of headlines
     if len(got) >= 60:
         return got
     link = d["link"]
@@ -1292,7 +1672,7 @@ def describe(d):
             page = requests.get(link, headers={"User-Agent": "Mozilla/5.0 news-radar"}, timeout=10).text[:600000]
             got = gist(" ".join(re.findall(r"(?is)<p[^>]*>(.*?)</p>", re.sub(r"(?is)<(script|style|nav|footer|header)\b.*?</\1>", " ", page))[:25]), d["title"])
             m = re.search(r'(?is)<meta[^>]+(?:name|property)="(?:og:)?description"[^>]+content="([^"]{60,})"', page)
-            got = got if len(got) >= 60 else gist(m.group(1)) if m else ""
+            got = got if len(got) >= 60 else gist(m.group(1)) if m and len(words(m.group(1)) & words(d["title"])) >= 2 else ""
             if len(got) >= 60:
                 return got
         except Exception:
@@ -1417,7 +1797,7 @@ def main():
         st.update(day=today, count=0, night=0, news=0, orig=0, moves=0, movers={}, vip={})
     if st.get("lab_day") != today:
         st.update(lab_day=today, coin_n=0, spike_n=0, spiked=[], want={}, ai_n=0, hl_n=0, hunt_n=0)
-    for k0, v0 in (("ai_hits", {}), ("gh", {}), ("hl", []), ("hl_done", {}), ("coins", {}), ("sec_q", []), ("feed_ok", {}), ("orig", 0), ("coin_n", 0), ("spike_n", 0), ("spiked", []), ("want", {}), ("hl_n", 0), ("hunt_n", 0), ("hunted", {}), ("buzz", {}), ("lex", {}), ("looked", {}), ("night", 0), ("news", 0), ("moves", 0), ("vip", {})):
+    for k0, v0 in (("ai_hits", {}), ("gh", {}), ("hl", []), ("hl_done", {}), ("coins", {}), ("sec_q", []), ("feed_ok", {}), ("feed_err", {}), ("orig", 0), ("coin_n", 0), ("spike_n", 0), ("spiked", []), ("want", {}), ("hl_n", 0), ("hunt_n", 0), ("hunted", {}), ("buzz", {}), ("lex", {}), ("looked", {}), ("night", 0), ("news", 0), ("moves", 0), ("vip", {})):
         st.setdefault(k0, v0)
     st["posted"] = [p for p in st["posted"] if now - p["t"] < 24 * 3600]
     spike_watch(st, now)                           # first, before the feeds: speed matters most here
@@ -1432,8 +1812,14 @@ def main():
             continue
         try:
             hdr = {"User-Agent": SEC_UA if "sec.gov" in url else "Mozilla/5.0 news-radar"}
-            feed = feedparser.parse(requests.get(url, headers=hdr, timeout=20).content)
+            hdr["Accept"] = "application/rss+xml, application/atom+xml, application/xml, text/xml, */*"
+            r = requests.get(url, headers=hdr, timeout=20)
+            feed = feedparser.parse(r.content)
+            st["feed_err"][url] = "" if feed.entries else f"HTTP {r.status_code}" if r.status_code != 200 else "empty"
+            if r.status_code != 200:
+                continue
         except Exception as e:
+            st["feed_err"][url] = type(e).__name__
             print("feed error", url, e); continue
         if feed.entries or feed.feed.get("title"):       # a quiet feed is not a broken one
             st["feed_ok"][url] = now
@@ -1458,6 +1844,7 @@ def main():
             if not c:
                 continue
             c["sum"] = e.get("summary", "")[:3000]
+            c["pub"] = calendar.timegm(p0) if p0 else now
             c["when"] = ago(calendar.timegm(p0), now) if p0 else ""
             w, k = words(c["title"]), (c["tick"][0] if c["tick"] else c["theme"] or c["giant"], c["kind"])
             for s in stories:
@@ -1500,7 +1887,11 @@ def main():
     # 4) SCOOP alerts: credible early stories, posted before the stock moves
     for c, w, k, n, link in stories:
         if is_scoop(c, n) and not already(w, k):
+            if now - c.get("pub", now) > 3 * 3600:
+                continue                                # old news that only just showed up in a feed
             if c["kind"] == "DEAL" and c["tick"] and not any(t in WATCH for t in c["tick"]):
+                if re.search(LOAN, c["title"], re.I) or 0 < max(cap_of(t) for t in c["tick"][:3]) < HL_MIN_CAP:
+                    continue                            # borrowing money is not a win; under $100M is too small
                 amt = money_value(MONEY.search(c["money"]))
                 pcts = [100 * amt / cap_of(t) for t in c["tick"][:3] if cap_of(t)]
                 if pcts and max(pcts) < MIN_DEAL_PCT:
