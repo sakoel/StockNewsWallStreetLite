@@ -7,6 +7,7 @@ Two alert types, everything else is archived quietly:
                or a big world THEME) -> post even before the stock moves (the PQC / Nov 30 case)
 All tuning lives in SETTINGS. Run test_radar.py before changing anything.
 """
+import html
 import os, re, json, csv, hashlib, time, datetime as dt
 import calendar
 import feedparser, requests, warnings
@@ -17,8 +18,11 @@ MAX_ALERTS_PER_RUN = 4
 MAX_ALERTS_PER_DAY = 12   # market-hours budget (8:00-16:30 ET weekdays)
 MAX_OVERNIGHT = 4         # nights/weekends: only the best few, so the day budget is never eaten before the open
 PRIORITY_SCORE = 20       # holdings, GROUP MOVES, credible (stage 2) rumors: always post, even if the budget is used
-HARD_CAP_PER_DAY = 25     # absolute ceiling, so priority alerts can never spam
+HARD_CAP_PER_DAY = 30     # absolute ceiling, so priority alerts can never spam
 MAX_NEWS_PER_DAY = 8      # headline alerts (deals, themes, small rumors) have their own budget, so junk can't block price alerts...
+MAX_ORIG_PER_DAY = 10     # Dec 22: press releases, SEC filings and government posts have their own slots, day and night, so news rewrites can't crowd them out
+MAX_ORIG_PREMARKET = 5
+MIN_DEAL_PCT = 3.0        # a deal for a stock off the watch list must be worth at least this % of the company
 MAX_NEWS_PREMARKET = 3    # ...and at most this many of them before the 9:30 open
 PING_USER_ID = os.environ.get("PING_USER_ID", "")
 # Dec 19: always-on server mode. On the server the radar runs every ~60s; the fast sources (wires, SEC, Nvidia) are read
@@ -84,7 +88,7 @@ THEMES = (r"encryption (broken|cracked)|break(s|ing)? (rsa|encryption)|post-quan
           r"|rescheduling|stablecoin|crypto (bill|law)|stimulus|ceasefire|peace (deal|talks)|faa certif|robotaxi|solid.state|takeover talks")
 JUNK = (r"eth holdings|btc holdings|bitcoin holdings|crypto holdings|tokens\b|funding round|series [a-f] |valuation of|cramer|remembers|recalls|looks back|motley|zacks|should you|here's what i think|is it a buy|stocks? to buy|smart money|reasons to|could make you|millionaire"
         r"|pelosi|would be worth|betting big|this \$|wall street pro|top pick|\d+% (gains|upside)|price prediction|class action|deadline alert|investors (with|who)|law firm|hagens berman|securities fraud|shareholder alert|\?$")
-TIER1 = r"sec\.gov|globenewswire|prnewswire|businesswire|nvidianews|\.gov"
+TIER1 = r"sec\.gov|globenewswire|prnewswire|pr newswire|business ?wire|federalregister|nvidianews|\.gov"
 TIER2 = r"reuters|bloomberg|wall street journal|wsj|cnbc|financial times|\bft\b|the information|associated press|barron"
 MONEY = re.compile(r"\$\s?(\d+(?:\.\d+)?)\s?(billion|million|bn|mn|b|m)\b", re.I)
 LISTED = re.compile(r"\((?:nasdaq|nyse|nyse american|otcqb|otcqx|tsx|tsxv|cboe)\s*:\s*([a-z.]{1,6})\)", re.I)
@@ -98,6 +102,7 @@ GNEWS = ['"sources say" (acquisition OR merger OR deal OR stake)', '"people fami
          # Dec 22 (Anthropic crypto notes -> Zcash +30%, CYPH +16%): what the AI labs publish, and coin news
          'Anthropic (publishes OR research OR launches OR releases OR finds)', 'OpenAI (publishes OR research OR launches OR releases OR finds)',
          'Zcash OR "privacy coin" OR "bitcoin jumps" OR "bitcoin plunges"',
+         'site:businesswire.com (NYSE OR Nasdaq) (agreement OR contract OR acquire OR order)',
          'cyberattacks companies (WSJ OR Reuters OR Bloomberg OR CNBC)']   # Dec 22: the WSJ "printing records on paper" miss
 # =============================================================================================
 
@@ -113,6 +118,15 @@ FEEDS = (["https://nvidianews.nvidia.com/releases.xml",
           "https://feed.businesswire.com/rss/home/?rss=G1QFDERJXkJeEFtRWA==",
           "https://www.globenewswire.com/RssFeed/orgclass/1/feedTitle/GlobeNewswire%20-%20News%20about%20Public%20Companies",
           "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=8-K&count=100&output=atom",
+          "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=424B5&count=40&output=atom",   # share sales
+          # Dec 22: government sources, read directly
+          "https://www.war.gov/DesktopModules/ArticleCS/RSS.ashx?ContentType=400&Site=945&max=10",         # Pentagon contracts, daily ~17:00 ET
+          "https://www.fda.gov/about-fda/contact-fda/stay-informed/rss-feeds/press-releases/rss.xml",
+          "https://www.whitehouse.gov/news/feed/", "https://www.ftc.gov/feeds/press-release.xml",
+          "https://www.federalregister.gov/api/v1/documents.rss?conditions%5Bagencies%5D%5B%5D=industry-and-security-bureau",   # chip export rules
+          # Dec 22: the Business Wire feed above never delivered a headline, so its topic feeds are read too (contracts, military, pharma, FDA)
+          "https://feed.businesswire.com/rss/home/?rss=G1QFDERJXkJeGFNSXQ==", "https://feed.businesswire.com/rss/home/?rss=G1QFDERJXkJaF1tWXQ==",
+          "https://feed.businesswire.com/rss/home/?rss=G1QFDERJXkJeGFNZWg==",
           # Dec 19 (WOLF lesson): all PR Newswire releases + Newswire.com, not just tech
           "https://www.prnewswire.com/rss/news-releases-list.rss",
           "https://www.newswire.com/newsroom/rss/all",
@@ -236,17 +250,43 @@ def classify(title, summary="", src=""):
     return dict(title=title, tick=tick, kind=kind, stage=stage, tier=tier, money=money.group(0) if money else "",
                 big=money_value(money) >= 1e8 and bool(re.search(r"\bannounc|enters? into|\bsigns?\b|agree", text))
                 and not re.search(r"grant|donat|pledge|scholarship|philanthrop|charit", text),
-                soft=bool(soft), giant=giant.group(0) if giant else "", theme=theme.group(0) if theme else "")
+                soft=bool(soft), src=source_label(srcl), giant=giant.group(0) if giant else "", theme=theme.group(0) if theme else "")
+
+
+def source_label(where):
+    """Where a story comes from, in words. where = feed address + outlet name + link."""
+    w = where.lower()
+    if "sec.gov" in w:
+        return "🏛️ SEC filing"
+    if re.search(r"(war|fda|whitehouse|ftc|federalregister|commerce|bis|energy|nasa|nrc|cisa|nsa|defense)\.gov", w):
+        return "🏛️ Government"
+    if re.search(r"globenewswire|prnewswire|pr newswire|business ?wire|newswire\.com|nvidianews", w):
+        return "📄 Press release"
+    return "🧪 Lab's own GitHub" if "github" in w else "📰 News"
+
+
+def original(c):
+    return c.get("src", "").startswith(("🏛️", "📄"))
+
+
+FLUFF = (r"charit|youth|communit|donat|nonprofit|scholarship|sponsor|recogni[sz]ed|named (a |an |one |to |among )|leader in|award.winning|wins? .{0,40}awards?\b"
+         r"|partner of the year|best places|webinar|celebrat|honou?r|commitment to|anniversary|survey|\breport(s)? (argues|finds|shows)|market (size|to reach)"
+         r"|kündigt|geben|annonce|anuncia|annuncia")
 
 
 def is_scoop(c, n_sources):
     """Credible early story worth posting before the stock moves."""
+    low = c["title"].lower()
+    if re.search(r"why .*(stock|shares)|trading (up|down) today", low):
+        return False                                    # a rewrite of a price move, not a deal
+    if c.get("src") == "📄 Press release" and c["kind"] in ("DEAL", "THEME") and (re.search(FLUFF, low) or not (re.search(DEAL, low) or c["tick"])):
+        return False
     credible = c["tier"] <= 2 or n_sources >= 3
     if c["kind"] == "RUMOR":
         return credible and bool(c["tick"] or c["giant"] or c["theme"])
     if c["kind"] == "THEME":
         # Dec 22: with no stock named, it must come from a real outlet (not a press release) and touch a topic we can trade
-        return credible and bool(c["tick"] or ((c["tier"] == 2 or n_sources >= 3) and headline_ticks(c["title"])[2]))
+        return credible and bool(c["tick"] or ((c["tier"] == 2 or c.get("src") == "🏛️ Government" or n_sources >= 3) and headline_ticks(c["title"])[2]))
     if c["kind"] == "DEAL":
         return bool(c["tick"]) and ((c["tier"] == 1 and money_value(MONEY.search(c["money"])) >= 1e7 and not c["soft"]) or c.get("big", False))  # $100M+ announced deal counts even if worded "collaboration"
     if c["kind"] == "RISK":
@@ -282,7 +322,10 @@ def eli5_scoop(c, n, link):
     own = "\n👜 **You own:** " + " ".join(f"${t}" for t in c["tick"] if t in HOLDINGS) if any(t in HOLDINGS for t in c["tick"]) else ""
     emoji = {"RUMOR": "🟠", "THEME": "🟣", "DEAL": "🟢", "RISK": "🔴"}[k]
     plain = PLAIN[k].format(m=f" worth **{m}**" if m else "", th=c["theme"] or c["giant"] or "a trend")
-    return (f"{emoji} **{k} · {tick}** · {STARS[stars] if k != 'RISK' else '⚠️ Warning'}\n"
+    head = f"{c.get('src', '📰 News')}{' · ' + c['when'] if c.get('when') else ''}\n"
+    if c.get("pct"):
+        why += f"; the money is about {c['pct']:.0f}% of what the company is worth"
+    return (f"{emoji} **{k} · {tick}** · {STARS[stars] if k != 'RISK' else '⚠️ Warning'}\n{head}"
             f"**What happened:** {c['title'][:200]}\n**In plain words:** {plain}\n**How good:** {why}.{own}\n↳ {link}")
 
 
@@ -303,6 +346,12 @@ def pick_alerts(alerts, st, market, premarket):
         kind = a[5]
         if kind == "vip":
             chosen.append(a); continue
+        if kind == "orig":                              # press releases, SEC, government: own slots, any hour
+            if a[0] < PRIORITY_SCORE and st.get("orig", 0) >= (MAX_ORIG_PREMARKET if premarket else MAX_ORIG_PER_DAY):
+                continue
+            if sum(x[5] == "orig" for x in chosen) < 6 and st.get("orig", 0) < 2 * MAX_ORIG_PER_DAY:
+                chosen.append(a); st["orig"] = st.get("orig", 0) + 1
+            continue
         if sum(x[5] != "vip" for x in chosen) >= MAX_ALERTS_PER_RUN or st["count"] >= HARD_CAP_PER_DAY:
             continue
         if a[0] < PRIORITY_SCORE:
@@ -540,6 +589,57 @@ def ai_alerts(st, now, today):
     return out
 
 
+def names_in_docs(docs):
+    """docs: [(path, text)]. Returns [(ticker, name, number of documents, example line)], most prominent first. A name in a heading or
+    in a document's first lines counts far more than one buried in the text."""
+    look = {t: (n.title(), re.compile(rx)) for t, n, rx in (("BTC", "bitcoin", r"bitcoin|\bbtc\b"), ("ETH", "ethereum", r"ethereum"), ("ZEC", "zcash", r"zcash|\bzec\b"),
+                                                       ("SOL", "solana", r"\bsolana\b"), ("XMR", "monero", r"\bmonero\b"))}
+    for n, t in NAMES.items():
+        if t != "ANT" and not re.fullmatch(GIANTS, n) and n not in ("intel", "credo", "fermi", "circle internet"):
+            look.setdefault(t, (n.title(), re.compile(rf"\b{re.escape(n)}\b")))
+    hits = {}
+    for path, text in docs:
+        low = text.lower()
+        for t, (name, rx) in look.items():
+            m = rx.search(low)
+            if m:
+                h = hits.setdefault(t, [0, 0, "", 0])
+                top = bool(rx.search(path.lower()) or rx.search(low[:600]) or re.search(rf"^#.*({rx.pattern})", low, re.M))
+                w = (10 if top else 1) + min(len(rx.findall(low)), 20) / 4
+                h[0] += w; h[1] += 1
+                if w > h[3]:
+                    a = max(low.rfind(". ", 0, m.start()) + 1, low.rfind("\n", 0, m.start()) + 1, m.start() - 80)
+                    h[2], h[3] = " ".join(re.sub(r"[#*_`\[\]>|]", " ", text[a:a + 220]).split()[:14]), w
+    return [(t, look[t][0], h[1], h[2]) for t, h in sorted(hits.items(), key=lambda x: -x[1][0]) if h[0] >= 5]
+
+
+def read_repo(org, repo, max_docs=300, max_secs=40):
+    """Opens a new project and reads its main pages (Dec 22: the Zcash praise was inside note 12 of 222). Few API calls: page text comes from raw."""
+    from concurrent.futures import ThreadPoolExecutor
+    t0, hdr = time.time(), {"User-Agent": "news-radar"}
+    api, raw = f"https://api.github.com/repos/{org}/{repo}/git/trees/", f"https://raw.githubusercontent.com/{org}/{repo}/HEAD/"
+    get = lambda sha: requests.get(api + sha, headers=hdr, timeout=15).json().get("tree", [])
+    root = get("HEAD")
+    paths = [x["path"] for x in root if x["type"] == "blob" and re.search(r"\.(md|rst|txt)$", x["path"], re.I)]
+    for d in [x for x in root if x["type"] == "tree" and not x["path"].startswith(".")][:6]:
+        for x in get(d["sha"]):
+            if x["type"] == "blob" and x["path"].lower().endswith(".md"):
+                paths.append(f"{d['path']}/{x['path']}")
+            elif x["type"] == "tree":
+                paths.append(f"{d['path']}/{x['path']}/README.md")
+
+    def page(p):
+        if time.time() - t0 > max_secs:
+            return p, ""
+        try:
+            r = requests.get(raw + requests.utils.quote(p), headers=hdr, timeout=10)
+            return p, r.text[:60000] if r.status_code == 200 else ""
+        except Exception:
+            return p, ""
+    with ThreadPoolExecutor(6) as ex:
+        return names_in_docs([x for x in ex.map(page, paths[:max_docs]) if x[1]])
+
+
 def github_alerts(st, now):
     out = []
     for org in GH_ORGS:
@@ -549,11 +649,21 @@ def github_alerts(st, now):
         repos, known = r.json(), st["gh"].get(org)
         for x in repos if known is not None else []:                       # first look only builds memory
             age = now - calendar.timegm(time.strptime(x["created_at"], "%Y-%m-%dT%H:%M:%SZ"))
-            sec = sector_of(f"{x['name'].replace('-', ' ').replace('_', ' ')} {x.get('description') or ''}")
-            if x["id"] not in known and not x.get("fork") and age < 60 * 86400 and sec:
-                out.append(f"🧪 **{org.upper()} PUBLISHED SOMETHING NEW · {sec[0]}**\n**What:** {x['name']}: {(x.get('description') or 'no description')[:200]}\n"
-                           f"**In plain words:** an AI lab just made a project public. News sites may not have it yet.\n"
-                           f"**Tied to it:** {' '.join('$' + t for t in sec[1])}\n↳ {x['html_url']}")
+            if x["id"] in known or x.get("fork") or age >= 60 * 86400:
+                continue
+            about = f"{x['name'].replace('-', ' ').replace('_', ' ')} {x.get('description') or ''}"
+            try:
+                found = read_repo(org, x["name"])
+            except Exception as e:
+                print("repo read error", str(e)[:120]); found = []
+            sec = next((x for x in (sector_of(f"{f[1]} {f[3]}") for f in sorted(found[:3], key=lambda f: f[0] == "BTC")) if x), None) or sector_of(about)
+            if sec or found:
+                ties = [f[0] for f in found[:5]] + [t for t in (sec[1] if sec else []) if t not in [f[0] for f in found[:5]]]
+                named = "".join(f"\n• **{f[1]}** (${f[0]}): in {f[2]} document{'s' if f[2] > 1 else ''}. _{f[3]}_" for f in found[:5])
+                out.append(f"🧪 **{org.upper()} PUBLISHED SOMETHING NEW{' · ' + sec[0] if sec else ''}**\n🧪 Lab's own GitHub · seen just now\n**What:** {x['name']}: {(x.get('description') or 'no description')[:200]}\n"
+                           f"**In plain words:** an AI lab just made a project public. News sites may not have it yet."
+                           + (f"\n**I opened it. Names that come up:**{named}" if named else "\nI opened it and found no coin or company I know.")
+                           + f"\n**Tied to it:** {' '.join('$' + t for t in ties[:9])}\n↳ {x['html_url']}")
                 hl_note(st, f"{org.title()} publishes {x['name'].replace('-', ' ')}: {(x.get('description') or '')[:120]}", x["html_url"], now, "github", now)
         st["gh"][org] = sorted(set(known or []) | {x["id"] for x in repos})
     return out
@@ -651,7 +761,7 @@ def hl_note(st, title, link, pub, srcl, now, about=None, theme=None):
             if pub < h["pub"]:
                 h["pub"] = pub
             return
-    st["hl"].append(dict(title=title[:220], link=link, pub=pub, w=sorted(w), key=key, n=1, tier=tier, named=named, topic=topic, tied=tied,
+    st["hl"].append(dict(title=title[:220], src=src[:160], link=link, pub=pub, w=sorted(w), key=key, n=1, tier=tier, named=named, topic=topic, tied=tied,
                          moved=bool(about or (theme and not named) or re.search(MOVED, low)), hunt=bool(about), end=closed_until(pub) + 6 * 3600))
 
 
@@ -759,7 +869,7 @@ def hl_text(h, lead, rest, mv, px):
     show = lambda t: (f"{'📈' if mv[t] > 0 else '📉'} **${t} {mv[t]:+.1f}%** (${px[t]:,.2f})" + (" 👜 you own this" if t in HOLDINGS else ""))
     since = "today" if h["moved"] else "around this headline"
     mins = f"{dt.datetime.fromtimestamp(h['pub'], dt.timezone(dt.timedelta(hours=-5))):%a %H:%M} ET"
-    return (f"📰 **{h['title']}**\n_{mins} · {h['n']} source{'s' if h['n'] > 1 else ''}_\n"
+    return (f"📰 **{h['title']}**\n_{source_label(h.get('src', '') + ' ' + h['link'])} · {mins} · {h['n']} source{'s' if h['n'] > 1 else ''}_\n"
             f"**Moving {since}:**\n" + "\n".join(show(t) for t in lead[:6])
             + (f"\n**Also moving{' (' + h['topic'] + ')' if h['topic'] else ''}:** " + " · ".join(f"${t} {mv[t]:+.1f}%" for t in rest[:6]) if rest else "")
             + f"\n↳ {h['link']}")
@@ -973,6 +1083,180 @@ def spike_watch(st, now):
             print("coin error", str(e)[:160])
 
 
+# ------------------------- SEC FILINGS + PENTAGON CONTRACTS (Sako, Dec 22: "i always get notified from the news and not a press release") -------------------------
+# An 8-K's title is only "8-K - COMPANY", so the headline filter never saw a deal in it. The feed does list the item numbers; they say what happened.
+ITEMS = {"1.01": ("🟢", "signed an important contract"), "1.02": ("🔴", "an important contract was ended"), "1.03": ("🔴", "filed for bankruptcy"),
+         "1.05": ("🔴", "was hacked (serious cyber incident)"), "2.01": ("🟢", "finished buying or selling a business"),
+         "2.04": ("🔴", "a debt problem was triggered"), "2.05": ("🔴", "is cutting jobs or closing operations"), "2.06": ("🔴", "is writing down the value of something it owns"),
+         "3.01": ("🔴", "got a warning about its stock-exchange listing"), "3.02": ("🔴", "sold new shares privately (each share owns a bit less)"),
+         "4.02": ("🔴", "says its old financial results can't be trusted"), "5.01": ("🟢", "has a new controlling owner"), "5.02": ("⚪", "a top executive or director is changing")}
+SEC_BIG = {"1.03", "1.05", "4.02", "5.01"}   # worth an alert for any company over $2B, not just watched names
+LOAN = r"credit agreement|loan agreement|indenture|senior notes|notes due|term loan|revolving|underwriting agreement|lease agreement|receivables"
+SEC_CAPS = {}
+
+
+def cap_of(t):
+    if t not in SEC_CAPS:
+        try:
+            import yfinance as yf
+            SEC_CAPS[t] = yf.Ticker(t).fast_info["marketCap"] or 0
+        except Exception:
+            SEC_CAPS[t] = 0
+    return SEC_CAPS[t]
+
+
+def filing_text(link):
+    """Plain text of a filing's main document. link = the filing's index page."""
+    hdr = {"User-Agent": SEC_UA}
+    page = requests.get(link, headers=hdr, timeout=15).text
+    m = re.search(r'href="(?:/ix\?doc=)?(/Archives/edgar/data/[^"]+\.html?)"', page)
+    if not m:
+        return ""
+    doc = re.sub(r"(?is)<(script|style|ix:header).*?</\1>", " ", requests.get("https://www.sec.gov" + m.group(1), headers=hdr, timeout=20).text)
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", doc)))
+
+
+def item_text(doc, item):
+    """The words under one item of an 8-K."""
+    m = list(re.finditer(rf"item\s*{re.escape(item)}\.?", doc, re.I))
+    if not m:
+        return ""
+    body = doc[m[-1].end() if len(m) < 3 else m[0].end():]
+    end = re.search(r"item\s*\d\.\d\d", body, re.I)
+    return body[:end.start() if end else 4000][:4000].strip()
+
+
+def biggest_money(text):
+    return max([(money_value(m), m.group(0)) for m in MONEY.finditer(text)] or [(0, "")])
+
+
+def sec_worth(title, summary):
+    """Cheap first look, without opening the filing: 0 = skip, 1 = open it, 2 = a watched name, open it first."""
+    cik = re.search(r"\((\d{10})\)", title)
+    t = CIK2T.get(int(cik.group(1))) if cik else None
+    if not t:
+        return 0
+    if title.startswith("424B5"):
+        return 2 if t in WATCH else 0
+    items = {i for i in re.findall(r"Item\s*(\d\.\d\d)", re.sub("<[^>]+>", " ", summary)) if i in ITEMS}
+    return 0 if not items else 2 if t in WATCH else 1 if "1.01" in items or SEC_BIG & items else 0
+
+
+def sec_filing(e):
+    """One EDGAR feed entry -> dict to post, or None. Watched names: any item in ITEMS. Everyone else: a big contract compared with the company's size, or SEC_BIG."""
+    title = e.get("title", "")
+    form, cik = title.split(" - ")[0].strip(), re.search(r"\((\d{10})\)", title)
+    t = CIK2T.get(int(cik.group(1))) if cik else None
+    if not t:
+        return None
+    mine, name = t in WATCH, re.sub(r"\s*\(\d{10}\).*", "", title.split(" - ", 1)[-1]).title()
+    if form == "424B5":
+        if not mine:
+            return None
+        top = filing_text(e.get("link", ""))[:6000]
+        if not re.search(r"(common stock|ordinary shares|common shares|american depositary shares)", top, re.I) or re.search(r"notes due|% (senior|convertible) ", top[:3000], re.I):
+            return None
+        atm = bool(re.search(r"at.the.market", top, re.I))
+        return dict(t=t, name=name, icon="🔴", what="is selling new shares" + (" bit by bit at market price (an ATM)" if atm else ""), money=biggest_money(top)[1], pct=0, quote="", mine=True)
+    if not form.startswith("8-K"):
+        return None
+    items = [i for i in re.findall(r"Item\s*(\d\.\d\d)", re.sub("<[^>]+>", " ", e.get("summary", ""))) if i in ITEMS]
+    if not items or not (mine or "1.01" in items or SEC_BIG & set(items)):
+        return None
+    doc = filing_text(e.get("link", ""))
+    order = sorted(items, key=lambda i: (i not in SEC_BIG, i not in ("3.02", "1.01"), i))
+    for i in order:
+        body = item_text(doc, i)
+        amt, money = biggest_money(body)
+        cap = cap_of(t) if not mine or amt else 0
+        pct = 100 * amt / cap if cap and amt else 0
+        if not mine:
+            if i in SEC_BIG and cap >= 2e9:
+                pass
+            elif i == "1.01" and cap >= 1e8 and 10 <= pct <= 1000 and amt >= 2.5e7 and not re.search(LOAN, body, re.I):
+                pass
+            else:
+                continue
+        icon, what = ITEMS[i]
+        if i == "1.01" and re.search(LOAN, body, re.I):
+            icon, what = "⚪", "signed a loan or financing deal"
+        elif i == "1.01" and re.search(r"agreement and plan of merger|merger agreement", body, re.I):
+            what = "signed a merger deal"
+        sents = [x.strip() for x in re.split(r"(?<=[a-z)])\.\s+(?=[A-Z])", body)][1:]      # the first one is only the item's heading
+        s0 = next((x for x in sents if len(x) > 40), "")
+        return dict(t=t, name=name, icon=icon, what=what, money=money, pct=pct, quote=s0[:220], mine=mine)
+    return None
+
+
+def sec_text(x, when, link):
+    good = ("" if not x["money"] else f"\n**Money mentioned:** {x['money']}" + (f", about {x['pct']:.0f}% of what the company is worth" if x["pct"] >= 1 else ""))
+    return (f"{x['icon']} **{x['name'][:60]} · ${x['t']}** · {x['what']}\n🏛️ SEC filing · {when}{good}"
+            + (f"\n**From the filing:** _{x['quote']}_" if x["quote"] else "")
+            + ("\n👜 **You own this.**" if x["t"] in HOLDINGS else "") + f"\n↳ {link}")
+
+
+def pentagon(text):
+    """Today's Pentagon contract list -> [(ticker, company, amount text, % of company)] worth showing."""
+    out = {}
+    for m in re.finditer(r"([A-Z][A-Za-z0-9&.,'\- ]{2,70}?),\s+[A-Z][A-Za-z.\- ]+,\s+[A-Z][A-Za-z. ]+,?\s+(?:\(\w+\)\s*)?(?:is|was|has been|are|were)\s+(?:being\s+)?awarded.{0,120}?\$([\d,]{7,})", text):
+        t = (sec_ticks(m.group(1)) or [next((v for k, v in NAMES.items() if k in m.group(1).lower()), None)])[0]
+        usd = float(m.group(2).replace(",", ""))
+        if not t:
+            continue
+        cap = cap_of(t)
+        pct = 100 * usd / cap if cap else 0
+        if (t in WATCH and usd >= 1e7) or (cap >= 1e8 and pct >= 3):
+            if usd > out.get(t, (0,))[0]:
+                out[t] = (usd, m.group(1).strip(), pct)
+    return [(t, n, f"${u / 1e6:,.0f} million", p) for t, (u, n, p) in sorted(out.items(), key=lambda x: -x[1][2])]
+
+
+def official_alerts(st, now):
+    """Reads the filings and contract lists queued by the feed loop. A few per run, so a busy hour can't slow the radar down."""
+    alerts, t0 = [], time.time()
+    st["sec_q"].sort(key=lambda e: -e["rank"])
+    while st["sec_q"] and time.time() - t0 < 25:
+        e = st["sec_q"].pop(0)
+        when = ago(e["pub"], now)
+        try:
+            if "war.gov" in e["src"]:
+                raw = requests.get(e["link"], headers={"User-Agent": "Mozilla/5.0 news-radar"}, timeout=20).text
+                rows = pentagon(re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", raw + " " + e["summary"]))))
+                if rows:
+                    text = "🟢 **PENTAGON CONTRACTS TODAY**\n🏛️ Government · " + when + "".join(f"\n• **${t}** {n}: {u}" + (f" ({p:.1f}% of the company)" if p >= 0.1 else "") for t, n, u, p in rows[:6]) + f"\n↳ {e['link']}"
+                    alerts.append((12, ping([r[0] for r in rows]) + text, None, None, None, "orig"))
+                continue
+            x = sec_filing(e)
+            if x:
+                score = 25 if x["t"] in HOLDINGS else 14 if x["mine"] else 10
+                alerts.append((score, ping([x["t"]]) + sec_text(x, when, e["link"]), None, None, None, "orig"))
+        except Exception as ex:
+            print("official error", e["link"][:80], str(ex)[:120])
+    return alerts
+
+
+def ago(pub, now):
+    m = max(0, round((now - pub) / 60))
+    return f"{dt.datetime.fromtimestamp(pub, dt.timezone(dt.timedelta(hours=-5))):%H:%M} ET, " + (f"{m} min ago" if m < 90 else f"{m / 60:.0f} hours ago")
+
+
+SOURCES = [("SEC filings", r"type=8-K"), ("SEC share sales", r"424B5"), ("PR Newswire", r"prnewswire"), ("GlobeNewswire", r"globenewswire"), ("Business Wire", r"feed\.businesswire"),
+           ("Business Wire via Google", r"site%3Abusinesswire"), ("Nvidia newsroom", r"nvidianews"), ("Pentagon contracts", r"war\.gov"), ("FDA", r"fda\.gov"), ("White House", r"whitehouse"),
+           ("FTC", r"ftc\.gov"), ("Export rules (Federal Register)", r"federalregister"), ("Google News", r"news\.google.*topic"), ("Yahoo", r"feeds\.finance\.yahoo"), ("CNBC", r"cnbc"),
+           ("CoinDesk", r"coindesk"), ("The Block", r"theblock"), ("Cointelegraph", r"cointelegraph"), ("Decrypt", r"decrypt"), ("Reddit", r"reddit")]
+
+
+def source_check(st, now):
+    """Posts which sources answer: once after an update, then only when one stops working for a day or comes back."""
+    ok, dead = [], []
+    for name, rx in SOURCES:
+        last = max([t for u, t in st["feed_ok"].items() if re.search(rx, u)] or [0])
+        (ok if now - last < 86400 else dead).append(name)
+    if dead != st.get("dead"):
+        st["dead"] = dead
+        send(f"🔧 **SOURCE CHECK**\n✅ Working ({len(ok)}): {', '.join(ok)}" + (f"\n❌ Not answering: {', '.join(dead)}" if dead else "\nEverything answers."))
+
+
 def send(text):
     if WEBHOOK:
         requests.post(WEBHOOK, json={"content": text[:1990], "username": "News Radar",
@@ -997,10 +1281,10 @@ def main():
     seen, today, now = set(st["seen"]), (dt.datetime.utcnow() - dt.timedelta(hours=5)).date().isoformat(), time.time()
     seen_order = list(st["seen"])                  # oldest first; new keys are appended so the cap drops the OLDEST
     if st["day"] != today:
-        st.update(day=today, count=0, night=0, news=0, moves=0, movers={}, vip={})
+        st.update(day=today, count=0, night=0, news=0, orig=0, moves=0, movers={}, vip={})
     if st.get("lab_day") != today:
         st.update(lab_day=today, coin_n=0, spike_n=0, spiked=[], want={}, ai_n=0, hl_n=0, hunt_n=0)
-    for k0, v0 in (("ai_hits", {}), ("gh", {}), ("hl", []), ("hl_done", {}), ("coins", {}), ("coin_n", 0), ("spike_n", 0), ("spiked", []), ("want", {}), ("hl_n", 0), ("hunt_n", 0), ("hunted", {}), ("buzz", {}), ("lex", {}), ("looked", {}), ("night", 0), ("news", 0), ("moves", 0), ("vip", {})):
+    for k0, v0 in (("ai_hits", {}), ("gh", {}), ("hl", []), ("hl_done", {}), ("coins", {}), ("sec_q", []), ("feed_ok", {}), ("orig", 0), ("coin_n", 0), ("spike_n", 0), ("spiked", []), ("want", {}), ("hl_n", 0), ("hunt_n", 0), ("hunted", {}), ("buzz", {}), ("lex", {}), ("looked", {}), ("night", 0), ("news", 0), ("moves", 0), ("vip", {})):
         st.setdefault(k0, v0)
     st["posted"] = [p for p in st["posted"] if now - p["t"] < 24 * 3600]
     spike_watch(st, now)                           # first, before the feeds: speed matters most here
@@ -1011,18 +1295,28 @@ def main():
     # 1) collect + classify + group into stories
     stories = []                                   # [classification, words, key, n_sources, link]
     for url in FEEDS:
-        if not slow and not re.search(r"sec\.gov|globenewswire|prnewswire|businesswire|newswire\.com|nvidianews", url):
+        if not slow and not re.search(r"sec\.gov|globenewswire|prnewswire|businesswire|newswire\.com|nvidianews|war\.gov|fda\.gov|whitehouse", url):
             continue
         try:
             hdr = {"User-Agent": SEC_UA if "sec.gov" in url else "Mozilla/5.0 news-radar"}
             feed = feedparser.parse(requests.get(url, headers=hdr, timeout=20).content)
         except Exception as e:
             print("feed error", url, e); continue
-        for e in feed.entries[:60]:
+        if feed.entries or feed.feed.get("title"):       # a quiet feed is not a broken one
+            st["feed_ok"][url] = now
+        official = "sec.gov" in url or "war.gov" in url
+        for e in feed.entries[:100 if official else 60]:
             key = hashlib.sha1((e.get("link") or e.get("title", "")).encode()).hexdigest()
             if key in seen:
                 continue
             seen.add(key); seen_order.append(key)
+            p0 = e.get("published_parsed") or e.get("updated_parsed")
+            if official:                               # filings and contract lists are opened and read, not judged by their title
+                if fresh(e, now, 30 if "war.gov" in url else 3) and not first_run:
+                    rank = 3 if "war.gov" in url else sec_worth(e.get("title", ""), e.get("summary", ""))
+                    if rank:
+                        st["sec_q"].append(dict(rank=rank, title=e.get("title", ""), link=e.get("link", ""), summary=e.get("summary", "")[:3000], pub=calendar.timegm(p0), src=url))
+                continue
             if fresh(e, now):
                 buzz_note(st, e.get("title", ""), url, now)
                 note_ai(st, e.get("title", ""), e.get("link", ""), url, now)
@@ -1030,6 +1324,7 @@ def main():
             c = classify(e.get("title", ""), re.sub("<[^>]+>", " ", e.get("summary", "")), url)
             if not c:
                 continue
+            c["when"] = ago(calendar.timegm(p0), now) if p0 else ""
             w, k = words(c["title"]), (c["tick"][0] if c["tick"] else c["theme"] or c["giant"], c["kind"])
             for s in stories:
                 if same_story(w, s[1], k, s[2]):
@@ -1067,17 +1362,23 @@ def main():
     def already(w, k):
         return any(same_story(w, set(p["w"]), k, tuple(p["k"])) for p in st["posted"])
 
-    alerts = []
+    alerts = official_alerts(st, now)
     # 4) SCOOP alerts: credible early stories, posted before the stock moves
     for c, w, k, n, link in stories:
         if is_scoop(c, n) and not already(w, k):
+            if c["kind"] == "DEAL" and c["tick"] and not any(t in WATCH for t in c["tick"]):
+                amt = money_value(MONEY.search(c["money"]))
+                pcts = [100 * amt / cap_of(t) for t in c["tick"][:3] if cap_of(t)]
+                if pcts and max(pcts) < MIN_DEAL_PCT:
+                    continue                            # pocket change for that company
+                c["pct"] = max(pcts) if pcts and max(pcts) <= 1000 else 0
             alerts.append((5 + n + (3 - c["tier"]) + (3 if c["kind"] == "RUMOR" else 0)
                            + (15 if c["kind"] == "RUMOR" and c["stage"] == 2 else 0)
                            + (15 if any(t in HOLDINGS for t in c["tick"]) else 0)
                            + (15 if c["kind"] == "THEME" and re.search(r"\b(house|senate|congress|president|trump)\b", c["title"].lower())
                               and re.search(r"\b(pass(es|ed)?|signs?|signed|vetoe?[sd]?|approves?)\b", c["title"].lower()) else 0),
                            ping(c['tick']) + eli5_scoop(c, n, link),
-                           (w, k, c["tick"], c["title"]), None, None, "news"))
+                           (w, k, c["tick"], c["title"]), None, None, "orig" if original(c) else "news"))
 
     # 5) post within budgets
     et = dt.datetime.utcnow() - dt.timedelta(hours=5)
@@ -1115,6 +1416,9 @@ def main():
             squeeze_watch(st, now, today)
         except Exception as e:
             print("squeeze error", str(e)[:120])
+    if slow:
+        st["feed_ok"] = {u: t for u, t in st["feed_ok"].items() if u in FEEDS}
+        source_check(st, now)
     st["seen"] = seen_order[-SEEN_MAX:]
     json.dump(st, open(STATE_FILE, "w"))
     print(f"stories {len(stories)} alerts {len(alerts)} posted {min(len(alerts), max(0, room))}")

@@ -126,6 +126,34 @@ CHECKS += [
     ("heavy volume but fading price does not", not _run([(10.4, 1.00e6), (10.2, 1.04e6), (10.0, 1.09e6), (9.90, 1.15e6)])),
     ("ZEC jump fires at 14:55", list(n.coin_moves({"ZEC": ZEC})) == ["ZEC"]),
 ]
+# Dec 22: original sources (SEC filings, Pentagon, AI labs' own pages)
+_doc = ("FORM 8-K Item 1.01 Entry into a Material Definitive Agreement. On December 22, 2026, the Company entered into a supply agreement with a customer worth $300 million over three years. "
+        "Item 9.01 Exhibits.")
+_real = (n.filing_text, n.cap_of, dict(n.CIK2T))
+n.CIK2T.update({1: "ZZZZ", 2: "NVDA", 3: "OKLO"})
+def _sec(cik, item, doc=_doc, cap=1e9, form="8-K"):
+    n.filing_text, n.cap_of = (lambda l: doc), (lambda t: cap)
+    return n.sec_filing(dict(title=f"{form} - SOME CO ({cik:010d}) (Filer)", link="x", summary=f"<b>Filed:</b> 2026-12-22 <br>Item {item}: Something <br>Item 9.01: Exhibits"))
+_loan = _doc.replace("supply agreement with a customer", "Credit Agreement with a bank")
+_dod = "Oklo Inc., Santa Clara, California, was awarded a $45,000,000 firm-fixed-price contract for reactors. Nobody Corp., Dayton, Ohio, is awarded a $9,000,000 contract."
+_n = lambda k: (0, "x", None, None, None, k)
+_b = dict(count=0, night=9, news=99, moves=0, orig=0)
+CHECKS += [
+    ("unwatched company with a contract worth 30% of it posts", (_sec(1, "1.01") or {}).get("pct") == 30),
+    ("same contract at a giant company does not", _sec(1, "1.01", cap=1e12) is None),
+    ("unwatched loan paperwork does not", _sec(1, "1.01", _loan) is None),
+    ("holding's executive change posts", "executive" in (_sec(2, "5.02") or {}).get("what", "")),
+    ("earnings-only 8-K is left to the earnings check", _sec(2, "2.02") is None),
+    ("share sale on a watched name posts, as an ATM", "ATM" in (_sec(3, "1.01", "Common Stock up to $400 million at-the-market offering", form="424B5") or {}).get("what", "")),
+    ("bond sale is not called a share sale", _sec(3, "1.01", "5.25% Senior Notes due 2036 common stock", form="424B5") is None),
+    ("Pentagon list finds the listed company", [r[0] for r in n.pentagon(_dod)] == ["OKLO"]),
+    ("press releases keep their slots when news is used up at night", [a[5] for a in n.pick_alerts([_n("news"), _n("orig")], _b, False, False)] == ["orig"]),
+    ("charity press release dropped", not n.is_scoop(n.classify("PLANET FITNESS CONTINUES COMMITMENT TO YOUTH WELLBEING, RAISING MORE THAN $11.1M (NYSE: PLNT) with partner", "", "prnewswire") or dict(title="", kind=""), 1)),
+    ("price-move rewrite is not a deal", not n.is_scoop(dict(title="Why Frontier (ULCC) stock is trading up today", kind="DEAL", tick=["ULCC"], tier=1, money="$500 million", soft=False), 5)),
+    ("labels", [n.source_label(x)[-13:] for x in ("https://www.sec.gov/x", "https://www.prnewswire.com/rss")] == ["️ SEC filing", "Press release"] or n.source_label("https://www.prnewswire.com/rss") == "📄 Press release"),
+    ("lab project: names in the first lines are found", [x[0] for x in n.names_in_docs([("notes/12/README.md", "# Upgrades\nZcash runs strong cryptography."), ("a.md", "x " * 900 + "intel")])] == ["ZEC"]),
+]
+n.filing_text, n.cap_of = _real[:2]; n.CIK2T.clear(); n.CIK2T.update(_real[2])
 for name, ok in CHECKS:
     fails += not ok
     print("OK  " if ok else "FAIL", "check:", name)
