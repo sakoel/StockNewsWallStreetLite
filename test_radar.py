@@ -153,6 +153,16 @@ CHECKS += [
     ("labels", [n.source_label(x)[-13:] for x in ("https://www.sec.gov/x", "https://www.prnewswire.com/rss")] == ["️ SEC filing", "Press release"] or n.source_label("https://www.prnewswire.com/rss") == "📄 Press release"),
     ("lab project: names in the first lines are found", [x[0] for x in n.names_in_docs([("notes/12/README.md", "# Upgrades\nZcash runs strong cryptography."), ("a.md", "x " * 900 + "intel")])] == ["ZEC"]),
 ]
+_pr = "SANTA CLARA, Calif., Dec. 22, 2026 /PRNewswire/ -- Astera Labs today said it signed a supply agreement with a large cloud company. The deal covers three years and starts in March. This release contains forward-looking statements."
+_g = n.gist(_pr, "Astera Labs signs $400 million supply agreement")
+_tf, n.ticker_facts = n.ticker_facts, lambda t: (["**Price:** $1.00"], "Makes chips")
+_card = n.build_card(n.eli5_scoop(dict(n.classify("Astera Labs signs $400 million supply agreement with hyperscaler", "", "globenewswire"), sum=_pr, when="17:00 ET, 2 min ago"), 1, "https://x.y/z"))
+n.ticker_facts = _tf
+CHECKS += [
+    ("description drops the dateline and legal text", _g.startswith("Astera Labs today said") and "forward" not in _g and "March" in _g),
+    ("card has ticker, headline link, description, company, details and our read", all(x in _card["description"] for x in ("ALAB", "](https://x.y/z)", "What's happening", "Makes chips")) and [f["name"] for f in _card["fields"]] == ["ALAB details", "Our read"]),
+    ("card says where it came from", _card["author"]["name"] == "📄 Press release · DEAL · 17:00 ET, 2 min ago"),
+]
 n.filing_text, n.cap_of = _real[:2]; n.CIK2T.clear(); n.CIK2T.update(_real[2])
 for name, ok in CHECKS:
     fails += not ok

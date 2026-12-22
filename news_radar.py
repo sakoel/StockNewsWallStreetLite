@@ -295,6 +295,7 @@ def is_scoop(c, n_sources):
 
 
 # ------------------------- plain-English alert text (Sako, Dec 21: "explain like I'm 5") -------------------------
+GREEN, RED, ORANGE, PURPLE, BLUE, GREY = 0x2ECC71, 0xE74C3C, 0xE67E22, 0x9B59B6, 0x3498DB, 0x95A5A6
 STARS = {3: "⭐⭐⭐ Strong", 2: "⭐⭐ Medium", 1: "⭐ Weak / early"}
 PLAIN = {"DEAL": "A company announced a deal{m}.", "RUMOR": "Reporters say something may happen{m}, but the company has NOT confirmed it.",
          "THEME": "Big-picture news about **{th}**. It can move a whole group of stocks, not just one.",
@@ -318,15 +319,12 @@ def eli5_scoop(c, n, link):
         why = f"{n} sources / major outlet" if stars == 2 else "one smaller source"
     else:
         stars, why = 2, "warning sign for the stock"
-    tick = " ".join(f"${t}" for t in c["tick"]) or "watch: " + " ".join(f"${t}" for t in headline_ticks(c["title"])[2][:6])
-    own = "\n👜 **You own:** " + " ".join(f"${t}" for t in c["tick"] if t in HOLDINGS) if any(t in HOLDINGS for t in c["tick"]) else ""
-    emoji = {"RUMOR": "🟠", "THEME": "🟣", "DEAL": "🟢", "RISK": "🔴"}[k]
     plain = PLAIN[k].format(m=f" worth **{m}**" if m else "", th=c["theme"] or c["giant"] or "a trend")
-    head = f"{c.get('src', '📰 News')}{' · ' + c['when'] if c.get('when') else ''}\n"
     if c.get("pct"):
         why += f"; the money is about {c['pct']:.0f}% of what the company is worth"
-    return (f"{emoji} **{k} · {tick}** · {STARS[stars] if k != 'RISK' else '⚠️ Warning'}\n{head}"
-            f"**What happened:** {c['title'][:200]}\n**In plain words:** {plain}\n**How good:** {why}.{own}\n↳ {link}")
+    return dict(ticks=c["tick"] or headline_ticks(c["title"])[2][:6], group=not c["tick"], title=c["title"], link=link, summ=c.get("sum", ""), src=c.get("src", "📰 News"),
+                when=c.get("when", ""), tag=k, plain=plain, read=[STARS[stars] if k != "RISK" else "⚠️ Warning", why[:1].upper() + why[1:]],
+                color={"DEAL": GREEN, "RISK": RED, "RUMOR": ORANGE, "THEME": PURPLE}[k])
 
 
 def words(t):
@@ -738,7 +736,7 @@ def closed_until(ts):
     return d.timestamp()
 
 
-def hl_note(st, title, link, pub, srcl, now, about=None, theme=None):
+def hl_note(st, title, link, pub, srcl, now, about=None, theme=None, summ=""):
     """Remember a headline that names or touches something tradable. Same story from another site = one more source."""
     low = title.lower().strip()
     if re.search(JUNK.replace(r"|tokens\b", ""), low) or "sec.gov" in srcl or "reddit" in srcl:
@@ -761,7 +759,7 @@ def hl_note(st, title, link, pub, srcl, now, about=None, theme=None):
             if pub < h["pub"]:
                 h["pub"] = pub
             return
-    st["hl"].append(dict(title=title[:220], src=src[:160], link=link, pub=pub, w=sorted(w), key=key, n=1, tier=tier, named=named, topic=topic, tied=tied,
+    st["hl"].append(dict(title=title[:220], src=src[:160], sum=summ[:1500], link=link, pub=pub, w=sorted(w), key=key, n=1, tier=tier, named=named, topic=topic, tied=tied,
                          moved=bool(about or (theme and not named) or re.search(MOVED, low)), hunt=bool(about), end=closed_until(pub) + 6 * 3600))
 
 
@@ -865,14 +863,15 @@ def new_themes(st, now, today):
             hl_note(st, st["buzz"][w]["title"], "https://news.google.com/search?q=" + requests.utils.quote(w), now, "buzz", now, theme=(f"new topic: {w}", ties))
 
 
-def hl_text(h, lead, rest, mv, px):
-    show = lambda t: (f"{'📈' if mv[t] > 0 else '📉'} **${t} {mv[t]:+.1f}%** (${px[t]:,.2f})" + (" 👜 you own this" if t in HOLDINGS else ""))
-    since = "today" if h["moved"] else "around this headline"
-    mins = f"{dt.datetime.fromtimestamp(h['pub'], dt.timezone(dt.timedelta(hours=-5))):%a %H:%M} ET"
-    return (f"📰 **{h['title']}**\n_{source_label(h.get('src', '') + ' ' + h['link'])} · {mins} · {h['n']} source{'s' if h['n'] > 1 else ''}_\n"
-            f"**Moving {since}:**\n" + "\n".join(show(t) for t in lead[:6])
-            + (f"\n**Also moving{' (' + h['topic'] + ')' if h['topic'] else ''}:** " + " · ".join(f"${t} {mv[t]:+.1f}%" for t in rest[:6]) if rest else "")
-            + f"\n↳ {h['link']}")
+def hl_card(h, lead, rest, mv, px, now):
+    show = lambda t: f"{'📈' if mv[t] > 0 else '📉'} **{t}** {mv[t]:+.1f}% (${px[t]:,.2f})" + (" 👜" if t in HOLDINGS else "")
+    since = "Moving today" if h["moved"] else "Moving since the news"
+    extra = [(since, "\n".join(show(t) for t in lead[:6]))]
+    if rest:
+        extra.append((f"Also moving{' (' + h['topic'] + ')' if h['topic'] else ''}", "\n".join(show(t) for t in rest[:6])))
+    ups = sum(mv[t] > 0 for t in lead)
+    return dict(ticks=lead, title=h["title"], link=h["link"], summ=h.get("sum", ""), src=source_label(h.get("src", "") + " " + h["link"]), when=ago(h["pub"], now), tag="MOVING STOCKS", plain="",
+                read=[f"{h['n']} source{'s' if h['n'] > 1 else ''}"], extra=extra, color=GREEN if ups * 2 > len(lead) else RED)
 
 
 def headline_watch(st, now):
@@ -925,7 +924,7 @@ def headline_watch(st, now):
                 pass
         if not keep:
             continue
-        send(ping(keep) + hl_text(h, keep, rest, mv, {t: b[-1][1] for t, b in bars.items() if b}) + "\n_Unverified auto-alert. Research only._")
+        send(hl_card(h, keep, rest, mv, {t: b[-1][1] for t, b in bars.items() if b}, now))
         posted += 1; st["hunt_n"] += bool(lone); st["hl_n"] += not own and not lone
         for t in keep + rest:
             st["hl_done"][t] = [now, mv[t]]
@@ -1047,10 +1046,9 @@ def volume_spikes(st, now):
         if not news:
             st["want"][t] = [now, h["name"], h["pct"]]
         up = h["pct"] > 0
-        send(ping([t]) + f"⚡ **VOLUME SPIKE · ${t} {'UP' if up else 'DOWN'} {abs(h['pct'])}%** · ${h['px']:,.2f} · {h['name']}, ${h['cap'] / 1e9:.2f}B\n"
-             f"Trading at **{h['speed']}x its normal speed**, {h['now']:+.1f}% in the last {h['mins']} minutes." + (" 👜 **You own this.**" if t in HOLDINGS else "")
-             + (f"\n**Headline:** {news[0][:200]}\n↳ {news[1]}" if news else "\n**Headline:** none yet. I keep checking for an hour and post it if it shows up.")
-             + "\n_Unverified auto-alert. Research only._")
+        send(dict(ticks=[t], title=news[0] if news else f"{h['name']}: no headline yet, I keep checking for an hour", link=news[1] if news else f"https://finance.yahoo.com/quote/{t}", summ="",
+                  src="⚡ Volume spike", when="right now", tag="UP" if up else "DOWN", plain="" if news else "Trading just exploded and no news explains it yet. The news may be on X, or there may be none.",
+                  read=[f"{h['speed']}x its normal trading speed", f"{h['now']:+.1f}% in the last {h['mins']} minutes"], color=GREEN if up else RED))
     return n
 
 
@@ -1063,7 +1061,8 @@ def late_headlines(st, now):
         if news:
             del st["want"][t]
             st["hl_done"][t] = [now, pct]
-            send(ping([t]) + f"📰 **Found the headline for ${t}** (spiked {round((now - t0) / 60)} min ago, {pct:+}% then)\n**{news[0][:200]}**\n↳ {news[1]}\n_Unverified auto-alert. Research only._")
+            send(dict(ticks=[t], title=news[0], link=news[1], summ="", src="📰 Found the headline", when=f"spiked {round((now - t0) / 60)} min ago", tag="FOLLOW-UP", plain="",
+                      read=[f"It was {pct:+}% when the spike alert went out"], color=BLUE))
 
 
 def spike_watch(st, now):
@@ -1184,15 +1183,16 @@ def sec_filing(e):
             what = "signed a merger deal"
         sents = [x.strip() for x in re.split(r"(?<=[a-z)])\.\s+(?=[A-Z])", body)][1:]      # the first one is only the item's heading
         s0 = next((x for x in sents if len(x) > 40), "")
-        return dict(t=t, name=name, icon=icon, what=what, money=money, pct=pct, quote=s0[:220], mine=mine)
+        return dict(t=t, name=name, icon=icon, what=what, money=money, pct=pct, quote=" ".join(sents[sents.index(s0):][:3])[:600] if s0 else "", mine=mine)
     return None
 
 
-def sec_text(x, when, link):
-    good = ("" if not x["money"] else f"\n**Money mentioned:** {x['money']}" + (f", about {x['pct']:.0f}% of what the company is worth" if x["pct"] >= 1 else ""))
-    return (f"{x['icon']} **{x['name'][:60]} · ${x['t']}** · {x['what']}\n🏛️ SEC filing · {when}{good}"
-            + (f"\n**From the filing:** _{x['quote']}_" if x["quote"] else "")
-            + ("\n👜 **You own this.**" if x["t"] in HOLDINGS else "") + f"\n↳ {link}")
+def sec_card(x, when, link):
+    read = [x["what"][:1].upper() + x["what"][1:]]
+    if x["money"]:
+        read.append(f"Money: {x['money']}" + (f", about {x['pct']:.0f}% of what the company is worth" if x["pct"] >= 1 else ""))
+    return dict(ticks=[x["t"]], title=f"{x['name'][:70]} {x['what']}", link=link, summ=x["quote"], src="🏛️ SEC filing", when=when, tag="FILING", plain="", read=read,
+                color={"🟢": GREEN, "🔴": RED}.get(x["icon"], GREY))
 
 
 def pentagon(text):
@@ -1229,7 +1229,7 @@ def official_alerts(st, now):
             x = sec_filing(e)
             if x:
                 score = 25 if x["t"] in HOLDINGS else 14 if x["mine"] else 10
-                alerts.append((score, ping([x["t"]]) + sec_text(x, when, e["link"]), None, None, None, "orig"))
+                alerts.append((score, sec_card(x, when, e["link"]), None, None, None, "orig"))
         except Exception as ex:
             print("official error", e["link"][:80], str(ex)[:120])
     return alerts
@@ -1257,13 +1257,135 @@ def source_check(st, now):
         send(f"🔧 **SOURCE CHECK**\n✅ Working ({len(ok)}): {', '.join(ok)}" + (f"\n❌ Not answering: {', '.join(dead)}" if dead else "\nEverything answers."))
 
 
+# ------------------------- CARDS (Sako, Dec 22: "trend vision like alerts", but with a description of what is happening) -------------------------
+BOILER = r"forward.looking|subscribe|click here|sign up|cookie|all rights reserved|copyright|view (the )?original|safe harbor|media contact|learn more|newsletter|javascript|browser|advertis|read more|continue reading|disclos(es|ure)|get stock|stockstory|is it (too late|time)"
+
+
+def plain_text(x):
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", html.unescape(x or "")))).strip()
+
+
+def gist(text, title="", limit=380):
+    """First few useful sentences of a story, without the dateline, ads or a repeat of the headline."""
+    text = re.sub(r"^.{0,200}?(/PRNewswire/|\(GLOBE NEWSWIRE\)|\(BUSINESS WIRE\)|/CNW/|\(Reuters\))\s*(--?|–|—)*\s*", "", plain_text(text))
+    out, tw = "", words(title)
+    for x in re.split(r"(?<=[a-z0-9)%”\"][.!?])\s+(?=[A-Z“\"])", text):
+        w = words(x)
+        if len(x) < 40 or re.search(BOILER, x.lower()) or (tw and len(w & tw) >= 0.8 * len(w)):
+            continue
+        if out and len(out) + len(x) > limit:
+            break
+        out = f"{out} {x}".strip()
+        if len(out) > limit:
+            return out[:limit].rsplit(" ", 1)[0] + "…"
+    return out
+
+
+def describe(d):
+    """What is happening, in the source's own opening words: feed summary, then the article itself, then Yahoo's copy of the story."""
+    got = gist(d.get("summ", ""), d["title"])
+    if len(got) >= 60:
+        return got
+    link = d["link"]
+    if not re.search(r"news\.google|sec\.gov|github|yahoo\.com/quote", link):
+        try:
+            page = requests.get(link, headers={"User-Agent": "Mozilla/5.0 news-radar"}, timeout=10).text[:600000]
+            got = gist(" ".join(re.findall(r"(?is)<p[^>]*>(.*?)</p>", re.sub(r"(?is)<(script|style|nav|footer|header)\b.*?</\1>", " ", page))[:25]), d["title"])
+            m = re.search(r'(?is)<meta[^>]+(?:name|property)="(?:og:)?description"[^>]+content="([^"]{60,})"', page)
+            got = got if len(got) >= 60 else gist(m.group(1)) if m else ""
+            if len(got) >= 60:
+                return got
+        except Exception:
+            pass
+    try:
+        import yfinance as yf
+        for x in yf.Search(re.sub(r" - [^-]+$", "", d["title"])[:90], max_results=1, news_count=5).news + (yf.Ticker(d["ticks"][0]).news if d["ticks"] and not d.get("group") else []):
+            c = x.get("content") or x
+            if len(words(c.get("title", "")) & words(d["title"])) >= max(3, 0.5 * len(words(d["title"]))):
+                got = gist(c.get("summary") or c.get("description") or "", d["title"])
+                if len(got) >= 60:
+                    return got
+    except Exception:
+        pass
+    return ""
+
+
+def big_num(x):
+    return next((f"{x / k:.2f}{u}" for k, u in ((1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")) if x >= k), f"{x:.0f}")
+
+
+def ticker_facts(t):
+    """(detail lines, what the company does)"""
+    import yfinance as yf
+    y, info = yf.Ticker(t + "-USD" if t in COINSET else t), {}
+    try:
+        info = y.info or {}
+    except Exception:
+        pass
+    try:
+        px, prev = info.get("regularMarketPrice"), info.get("regularMarketPreviousClose")
+        vol, avg, cap = info.get("regularMarketVolume"), info.get("averageDailyVolume3Month"), info.get("marketCap")
+        if not px:
+            f = y.fast_info
+            px, prev, vol, avg, cap = f["lastPrice"], f["previousClose"], f["lastVolume"], f["threeMonthAverageVolume"], f["marketCap"]
+    except Exception:
+        return [], ""
+    rows = [f"**Price:** ${px:,.2f}"] if px else []
+    if px and prev:
+        rows.append(f"**Today:** {100 * (px / prev - 1):+.2f}%")
+    for k, n in (("preMarketPrice", "Pre-market"), ("postMarketPrice", "After hours")):
+        if info.get(k) and px and info.get("marketState", "").startswith(k[:3].upper()):
+            rows.append(f"**{n}:** ${info[k]:,.2f} ({100 * (info[k] / px - 1):+.1f}%)")
+    if vol:
+        rows.append(f"**Volume:** {big_num(vol)}" + (f" ({vol / avg:.1f}x normal)" if avg else ""))
+    if cap:
+        rows.append(f"**Mkt cap:** {big_num(cap)}")
+    if (info.get("shortPercentOfFloat") or 0) >= 0.1:
+        rows.append(f"**Shorted:** {100 * info['shortPercentOfFloat']:.0f}% of float")
+    about = re.split(r"(?<=[a-z)])\.\s+(?=[A-Z])", info.get("longBusinessSummary") or "")[0]
+    return rows, (about[:200].rsplit(" ", 1)[0] + "…" if len(about) > 200 else about)
+
+
+def build_card(d):
+    ticks, facts, about = d["ticks"], [], ""
+    what = describe(d)
+    if ticks and not d.get("group"):
+        try:
+            facts, about = ticker_facts(ticks[0])
+        except Exception as e:
+            print("facts error", ticks[0], str(e)[:80])
+    title = re.sub(r"[\[\]]", "", d["title"])[:240]
+    body = f"### {'Watch: ' if d.get('group') else ''}{' ・ '.join(ticks[:6]) or 'Big picture'}\n**[{title}]({d['link']})**"
+    if what:
+        body += f"\n\n**What's happening**\n{what}"
+    if d.get("plain"):
+        body += f"\n\n**In plain words**\n{d['plain']}"
+    if about and ticks[0] not in HOLDINGS:
+        body += f"\n\n**Who they are**\n{about}"
+    if any(t in HOLDINGS for t in ticks) and not d.get("group"):
+        body += "\n\n👜 **You own " + ", ".join(t for t in ticks if t in HOLDINGS) + "**"
+    fields = [dict(name=n, value=v[:1000], inline=True) for n, v in d.get("extra", [])]
+    if facts:
+        fields.append(dict(name=f"{ticks[0]} details", value="\n".join("> " + r for r in facts), inline=True))
+    if d.get("read"):
+        fields.append(dict(name="Our read", value="\n".join("> " + r for r in d["read"])[:1000], inline=True))
+    return dict(author=dict(name=f"{d['src']} · {d['tag']}" + (f" · {d['when']}" if d.get("when") else "")), description=body[:3900], color=d["color"], fields=fields,
+                footer=dict(text="News Radar · unverified · research only"))
+
+
 def send(text):
+    """text = a plain message, or a dict that becomes a card."""
+    body = {"content": text[:1990]} if isinstance(text, str) else None
+    if body is None:
+        body = {"content": ping([] if text.get("group") else text["ticks"]), "embeds": [build_card(text)]}
     if WEBHOOK:
-        requests.post(WEBHOOK, json={"content": text[:1990], "username": "News Radar",
-                                     "allowed_mentions": {"users": [PING_USER_ID] if PING_USER_ID else []}}, timeout=15)
+        r = requests.post(WEBHOOK, json={**body, "username": "News Radar", "allowed_mentions": {"users": [PING_USER_ID] if PING_USER_ID else []}}, timeout=15)
+        if r.status_code >= 400 and "embeds" in body:       # a card Discord refuses still goes out as text
+            print("card refused", r.status_code, r.text[:200])
+            requests.post(WEBHOOK, json={"content": f"{body['embeds'][0]['author']['name']}\n{body['embeds'][0]['description']}"[:1990], "username": "News Radar"}, timeout=15)
         time.sleep(1.2)
     else:
-        print(text, "\n---")
+        print(json.dumps(body, indent=1, ensure_ascii=False) if "embeds" in body else body["content"], "\n---")
 
 
 def ping(ticks):
@@ -1320,10 +1442,11 @@ def main():
             if fresh(e, now):
                 buzz_note(st, e.get("title", ""), url, now)
                 note_ai(st, e.get("title", ""), e.get("link", ""), url, now)
-                hl_note(st, e.get("title", ""), e.get("link", ""), calendar.timegm(e.get("published_parsed") or e.get("updated_parsed")), url, now)
+                hl_note(st, e.get("title", ""), e.get("link", ""), calendar.timegm(e.get("published_parsed") or e.get("updated_parsed")), url, now, summ=e.get("summary", ""))
             c = classify(e.get("title", ""), re.sub("<[^>]+>", " ", e.get("summary", "")), url)
             if not c:
                 continue
+            c["sum"] = e.get("summary", "")[:3000]
             c["when"] = ago(calendar.timegm(p0), now) if p0 else ""
             w, k = words(c["title"]), (c["tick"][0] if c["tick"] else c["theme"] or c["giant"], c["kind"])
             for s in stories:
@@ -1377,7 +1500,7 @@ def main():
                            + (15 if any(t in HOLDINGS for t in c["tick"]) else 0)
                            + (15 if c["kind"] == "THEME" and re.search(r"\b(house|senate|congress|president|trump)\b", c["title"].lower())
                               and re.search(r"\b(pass(es|ed)?|signs?|signed|vetoe?[sd]?|approves?)\b", c["title"].lower()) else 0),
-                           ping(c['tick']) + eli5_scoop(c, n, link),
+                           eli5_scoop(c, n, link),
                            (w, k, c["tick"], c["title"]), None, None, "orig" if original(c) else "news"))
 
     # 5) post within budgets
@@ -1386,7 +1509,7 @@ def main():
     chosen = pick_alerts(alerts, st, market, (et.hour, et.minute) < (9, 30))
     room = len(chosen)
     for _, text, story, t, side, kind in chosen:
-        send(text + "\n_Unverified auto-alert. Research only._")
+        send(text if isinstance(text, dict) else text + "\n_Unverified auto-alert. Research only._")
         if story:
             w, k, tick, title = story
             st["posted"].append({"t": now, "w": sorted(w), "k": list(k), "tick": tick, "title": title})
