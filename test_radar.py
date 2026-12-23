@@ -180,6 +180,25 @@ CHECKS += [
     ("loan headline recognised", bool(re.search(n.LOAN, "Marcus Corporation Announces $300 Million Amended and Restated Credit Agreement", re.I))),
     ("SEC reader always carries a contact", "@" in n.SEC_UA),
 ]
+_g = "https://news.google.com/rss/headlines"
+_ht = n.headline_ticks("EXCLUSIVE: China weighs broader rare earth export curbs in showdown over US chip bill, sources say - Reuters")
+_sent, _send, n.send = [], n.send, lambda d: _sent.append(d)
+_h = lambda p: dict(pct=p, now=2.5, mins=3, speed=19, px=3.0, cap=5e8, name="x")
+_sg = dict(hl=[], spiked=[], spike_n=0)
+n.hl_note(_sg, "China weighs broader rare earth export curbs in showdown over US chip bill, sources say - Reuters", "https://r", 1000, _g, 1000)
+_n1 = n.spike_groups(_sg, {"USAR": _h(12.7), "CRML": _h(19.2), "TMC": _h(12.6), "HUBG": _h(-16)}, 5000)
+_n2 = n.spike_groups(_sg, {"UUUU": _h(10.3), "MP": _h(9)}, 5600)
+n.send = _send
+CHECKS += [
+    ("Dec 23 rare-earth scoop leads with USAR, MP, CRML, not Nvidia", _ht[2][:3] == ["USAR", "MP", "CRML"] and "NVDA" in _ht[2]),
+    ("six rare-earth spikes make one card with the reason", (_n1, _n2, len(_sent)) == (1, 0, 1) and _sent[0]["ticks"] == ["USAR", "CRML", "TMC"] and "China weighs" in _sent[0]["title"]),
+    ("an unrelated spike still gets its own card", "HUBG" not in _sg["spiked"]),
+    ("Google summary cannot tag an airstrike as GOOG", not (n.classify("Pakistani airstrike in Afghanistan kills 12, Taliban government says - Reuters", "Google to delay AI launch", _g) or {}).get("tick")),
+    ("market wrap is not an Nvidia deal", (n.classify("Asia stocks edge higher as Trump casts doubts on sweeping chip curbs - Reuters", "Nvidia signs $5 billion order", _g) or {}).get("kind") != "DEAL"),
+    ("translated press release is ignored", n.foreign("Bitmine Immersion Technologies (BMNR) kondigt de Post-Quantum Institutional Alliance aan met Anchorage Digital") and not n.foreign("Micron and Wolfspeed Announce $600 Million Collaboration")),
+    ("law-firm and listicle headlines are junk", all(re.search(n.JUNK, x.lower()) for x in ("Greenberg Traurig Represents MRO Holdings in AAR's $1.7B Controlling Interest Acquisition", "NIO (NIO) Stock Still Looks Cheap As Shares Fell 91%", "A 65-Year-Old Who Bought 1,000 MP Materials Shares at $20", "What Is Zcash? The Coin Where 29% of the Supply Is Hidden"))),
+    ("real deals still pass", n.is_scoop(n.classify("Ondas Secures Approximately $60 Million Contract from European NATO Member (NYSE: ONDS)", "", "https://www.globenewswire.com"), 1) and n.is_scoop(n.classify("Palo Alto Networks to Acquire Terra Security", "", "https://www.prnewswire.com"), 1)),
+]
 n.filing_text, n.cap_of = _real[:2]; n.CIK2T.clear(); n.CIK2T.update(_real[2])
 for name, ok in CHECKS:
     fails += not ok

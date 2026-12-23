@@ -86,7 +86,8 @@ THEMES = (r"encryption (broken|cracked)|break(s|ing)? (rsa|encryption)|post-quan
           # Dec 8: health/pandemic, policy, macro catalysts
           r"|new (covid )?variant|variant of concern|outbreak|pandemic|public health emergency|who (alert|declares|warns)"
           r"|rescheduling|stablecoin|crypto (bill|law)|stimulus|ceasefire|peace (deal|talks)|faa certif|robotaxi|solid.state|takeover talks")
-JUNK = (r"eth holdings|btc holdings|bitcoin holdings|crypto holdings|tokens\b|funding round|series [a-f] |valuation of|cramer|remembers|recalls|looks back|motley|zacks|should you|here's what i think|is it a buy|stocks? to buy|smart money|reasons to|could make you|millionaire"
+JUNK = (r"\d+-year-old who|stock (still )?looks|looks (cheap|hard to call)|why retail investors|^what is |represents? .* in .*(acquisition|merger|sale)|law firm|key .*trends|highlights .*(trends|advancements)|here.s how much|"
+        r"eth holdings|btc holdings|bitcoin holdings|crypto holdings|tokens\b|funding round|series [a-f] |valuation of|cramer|remembers|recalls|looks back|motley|zacks|should you|here's what i think|is it a buy|stocks? to buy|smart money|reasons to|could make you|millionaire"
         r"|pelosi|would be worth|betting big|this \$|wall street pro|top pick|\d+% (gains|upside)|price prediction|class action|deadline alert|investors (with|who)|law firm|hagens berman|securities fraud|shareholder alert|\?$")
 TIER1 = r"sec\.gov|globenewswire|prnewswire|pr newswire|business ?wire|federalregister|nvidianews|\.gov"
 TIER2 = r"reuters|bloomberg|wall street journal|wsj|cnbc|financial times|\bft\b|the information|associated press|barron"
@@ -228,18 +229,27 @@ def money_value(m):
     return x * (1e9 if u in ("billion", "bn", "b") else 1e6)
 
 
+def foreign(title):
+    """Translated press releases (Dutch, German, French, Spanish, Italian, Nordic) repeat an English one."""
+    return len(re.findall(r"\b(kondigt|kündigt|aan|met|een|het|voor|und|mit|der|die|das|für|auf|avec|pour|annonce|dans|sur|les|des|anuncia|para|con|los|las|della|presenta|per|och|för|med|og)\b", title.lower())) >= 2
+
+
 # ------------------------------------ classify one headline ------------------------------------
 def classify(title, summary="", src=""):
     """Returns a dict describing the headline, or None for junk/irrelevant."""
-    if re.search(JUNK, title.lower().strip()):
+    if re.search(JUNK, title.lower().strip()) or foreign(title):
         return None
+    if not re.search(r"globenewswire|prnewswire|businesswire|nvidianews|\.gov", src):
+        summary = ""                                    # Dec 23: Google summaries list other stories (an airstrike was tagged GOOG)
     raw, text = f"{title} {summary}", f"{title} {summary}".lower()
     tick = [t for t in WATCH if (t not in AMBIG and re.search(rf"\b{t.lower()}\b", text)) or re.search(rf"\${t}\b|\(\w*:?\s?{t}\)", raw)]
     tick += [t for n, t in NAMES.items() if re.search(rf"\b{re.escape(n)}\b", text) and t not in tick]
     new = [m.upper() for m in LISTED.findall(raw) if m.upper() not in tick]
     new += [t for t in sec_ticks(title) if t not in tick and t not in new]   # Dec 21: title only (summaries caused false tags)
     money, giant, theme = MONEY.search(raw), re.search(GIANTS, text), re.search(THEMES, text)
-    deal, risk, rumor, soft = (re.search(x, text) for x in (DEAL, RISK, RUMOR, SOFT))
+    tick = [t for t in tick if not summary or t in sec_ticks(title) or re.search(rf"\b{re.escape(t)}\b", title, re.I) or any(v == t and re.search(rf"\b{re.escape(k)}\b", title.lower()) for k, v in NAMES.items())
+            or re.search(rf"\(\w*:?\s?{re.escape(t)}\)", raw)]
+    deal, risk, rumor, soft = (re.search(x, title.lower()) for x in (DEAL, RISK, RUMOR, SOFT))
     srcl = f"{src} {title.rsplit(' - ', 1)[-1] if ' - ' in title else ''}".lower()
     tier = 1 if re.search(TIER1, srcl) else 2 if re.search(TIER2, srcl) else 4 if "reddit" in srcl else 3
     big = money_value(money) >= 5e7
@@ -315,7 +325,9 @@ def eli5_scoop(c, n, link):
     k, m = c["kind"], c["money"]
     if k == "DEAL":
         stars = 3 if (c["stage"] == 3 and money_value(MONEY.search(m)) >= 1e8 and (c["tier"] == 1 or c.get("big"))) else 2 if (m or c["tier"] == 1) else 1
-        why = ("official and big money ($100M+)" if stars == 3 else "official, but smaller or no dollar amount" if stars == 2 else "small or vague")
+        if c["tier"] != 1:
+            stars = min(stars, 2)
+        why = ("a news site reports it, not the company's own release" if c["tier"] != 1 else "official and big money ($100M+)" if stars == 3 else "official, but smaller or no dollar amount" if stars == 2 else "small or vague")
         if c["soft"] and stars < 3:
             stars, why = min(stars, 2), why + "; early-stage wording (partnership/MOU), may not mean real money yet"
         elif c["soft"]:
@@ -331,7 +343,7 @@ def eli5_scoop(c, n, link):
     plain = PLAIN[k].format(m=f" worth **{m}**" if m else "", th=c["theme"] or c["giant"] or "a trend")
     if c.get("pct"):
         why += f"; the money is about {c['pct']:.0f}% of what the company is worth"
-    return dict(ticks=c["tick"] or headline_ticks(c["title"])[2][:6], group=not c["tick"], title=c["title"], link=link, summ=c.get("sum", ""), src=c.get("src", "📰 News"),
+    return dict(ticks=c["tick"] or headline_ticks(c["title"])[2][:9], group=not c["tick"], title=c["title"], link=link, summ=c.get("sum", ""), src=c.get("src", "📰 News"),
                 when=c.get("when", ""), tag=k, plain=plain, read=[STARS[stars] if k != "RISK" else "⚠️ Warning", why[:1].upper() + why[1:]],
                 color={"DEAL": GREEN, "RISK": RED, "RUMOR": ORANGE, "THEME": PURPLE}[k])
 
@@ -704,7 +716,7 @@ HL_SIDE = 2.0             # tied names are listed from this much
 HL_MIN_CAP = 1e8          # names off the watch list need at least this market cap (CYPH was $161M)
 HUNT_MOVE, HUNT_MIN_USD, HUNT_PER_DAY = 7.0, 5e6, 8   # any US stock moving this much on real money: go find ITS headline...
 HUNT_POST = 10.0          # ...a stock nobody watches only posts from this much, and only if a fresh headline names it
-BUZZ_SOURCES = 4          # a word that is new to the radar and shows up on this many sites within 3 hours = possible new theme
+BUZZ_SOURCES = 5          # a word that is new to the radar and shows up on this many sites within 3 hours = possible new theme
 HL_PER_DAY = 15           # posts per day (headlines about your holdings do not count)
 COINSET = ("BTC", "ETH", "SOL", "XRP", "ZEC", "XMR")
 COIN_NAMES = {"BTC": r"bitcoin|\bbtc\b", "ETH": r"ethereum|\beth\b", "SOL": r"\bsolana\b", "XRP": r"\bxrp\b", "ZEC": r"zcash|\bzec\b", "XMR": r"\bmonero\b"}
@@ -717,7 +729,7 @@ LINKS = SECTORS + [
     ("oil", r"\boil (price|supply|market)s?|\bopec\b|hormuz|crude", "XOM CVX OXY CNQ SU DAL UAL"),
     ("weight-loss drugs", r"glp-1|obesity|weight.loss", "LLY NVO VKTX AMGN"),
     ("cannabis", r"cannabis|marijuana|rescheduling", "MSOS TLRY CGC"),
-    ("rare earths", r"rare earths?|critical minerals?|antimony", "MP USAR UAMY"),
+    ("rare earths", r"rare earths?|critical minerals?|antimony", "USAR MP CRML UAMY UUUU ALOY TMC NB AREC"),
     ("flying taxis / robotaxis", r"evtol|air tax\w+|robotax\w+", "JOBY ACHR TSLA PONY")]
 MOVED = (r"\b(jump|surge|soar|rall(y|ie)|climb|spike|pop|rise|gain|leap|rocket|skyrocket|plunge|tumble|sink|slump|drop|fall|slide|crash|dive|slip|sank|fell|rose|plummet)(s|es|ed|d|ing)?\b"
          r"|\b(up|down) \d+(\.\d+)?%|why .*(stock|shares)|extends? (losses|gains)|hits? (a )?(new |record |all-time )*(high|low)")
@@ -732,8 +744,12 @@ def headline_ticks(title):
     named += [m.upper() for m in LISTED.findall(title) if m.upper() not in named]
     named += [t for t in sec_ticks(title) if t not in named]
     named = [c for c, rx in COIN_NAMES.items() if re.search(rx, low)] + ([t for t in named if t != "ANT"] if ai_lab(title) else named)   # the lab is the source, not the trade
-    topic = next(((n, k.split()) for n, rx, k in LINKS if re.search(rx, low)), None)
-    return named[:4], (topic[0] if topic else ""), [t for t in (topic[1] if topic else []) if t not in named]
+    found = sorted(((re.search(rx, low).start(), n, k.split()) for n, rx, k in LINKS if re.search(rx, low)), key=lambda x: x[0])
+    found = [f for i, f in enumerate(found) if not any(set(f[2]) & set(g[2]) for g in found[:i])][:2]      # what the headline mentions first leads
+    if any("rare earth" in f[1] for f in found):
+        found.sort(key=lambda f: "rare earth" not in f[1])      # Dec 23: "China weighs rare earth curbs over US chip bill" listed only chip names
+    tied = [t for f in found for t in f[2]]
+    return named[:4], " + ".join(f[1] for f in found), [t for t in dict.fromkeys(tied) if t not in named]
 
 
 def closed_until(ts):
@@ -752,6 +768,8 @@ def closed_until(ts):
 def hl_note(st, title, link, pub, srcl, now, about=None, theme=None, summ=""):
     """Remember a headline that names or touches something tradable. Same story from another site = one more source."""
     low = title.lower().strip()
+    if foreign(title):
+        return
     if re.search(JUNK.replace(r"|tokens\b", ""), low) or "sec.gov" in srcl or "reddit" in srcl:
         return
     if re.search(r"\b(appoints?|appointed|names? .{3,60} (as|to)|joins? .{3,40} board|board of directors)\b|declares? .*(dividend|distribution)|conference call|to present at|webinar", low) and not re.search(r"\bceo\b|chief executive", low):
@@ -775,7 +793,7 @@ def hl_note(st, title, link, pub, srcl, now, about=None, theme=None, summ=""):
                 h["pub"] = pub
             return
     st["hl"].append(dict(title=title[:220], src=src[:160], sum=summ[:1500], link=link, pub=pub, w=sorted(w), key=key, n=1, tier=tier, named=named, topic=topic, tied=tied,
-                         moved=bool(about or (theme and not named) or re.search(MOVED, low)), hunt=bool(about), end=closed_until(pub) + 6 * 3600))
+                         moved=bool(about or (not theme and re.search(MOVED, low))), hunt=bool(about), end=closed_until(pub) + 6 * 3600))
 
 
 def move_since(bars, pub, prev_close, moved, now):
@@ -1233,7 +1251,7 @@ def new_themes(st, now, today):
         ties = [t for t, c in sorted(cnt.items(), key=lambda x: -x[1]) if c >= 2 and t not in ("SPY", "QQQ", "DIA")][:8]
         if ties and not headline_ticks(st["buzz"][w]["title"])[1]:      # a headline with a known topic already has its own names
             print("new theme?", w, ties)
-            hl_note(st, st["buzz"][w]["title"], "https://news.google.com/search?q=" + requests.utils.quote(w), now, "buzz", now, theme=(f"new topic: {w}", ties))
+            hl_note(st, st["buzz"][w]["title"], "https://news.google.com/search?q=" + requests.utils.quote(w), st["buzz"][w]["t"], "buzz", now, theme=(f"new topic: {w}", ties))
 
 
 def hl_card(h, lead, rest, mv, px, now):
@@ -1284,6 +1302,10 @@ def headline_watch(st, now):
             lead = [t for t in lead if t not in st["hl_done"]] if h["tier"] <= 2 or h["n"] >= 3 or h["topic"].startswith("new topic") else []
         elif not any(t in WATCH or t in COINSET for t in lead) and max(abs(mv[t]) for t in lead) < 6:
             continue                                  # an unwatched stock needs a real move
+        if h.get("shown") and lead and max(abs(mv[t]) for t in lead) < h["shown"] + 5:
+            continue                                  # this headline already had its card
+        if lead and now - h["pub"] > 3 * 3600 and max(abs(mv[t]) for t in lead) < 6 and not any(t in HOLDINGS for t in lead):
+            continue                                  # old headline, small move
         own = any(t in HOLDINGS for t in lead)
         if posted >= 4 or not lead or (st["hl_n"] >= HL_PER_DAY and not own):
             continue
@@ -1302,6 +1324,7 @@ def headline_watch(st, now):
         if not keep:
             continue
         send(hl_card(h, keep, rest, mv, {t: b[-1][1] for t, b in bars.items() if b}, now))
+        h["shown"] = max(abs(mv[t]) for t in keep)
         posted += 1; st["hunt_n"] += bool(lone); st["hl_n"] += not own and not lone
         for t in keep + rest:
             st["hl_done"][t] = [now, mv[t]]
@@ -1414,7 +1437,7 @@ def volume_spikes(st, now):
                    and dt.datetime.fromtimestamp(x.get("regularMarketTime") or 0, et.tzinfo).date() == et.date()]
     hits = find_spikes(quotes, snap, now)
     json.dump({t: v for t, v in snap.items() if now - v[-1][0] < 900}, open(SNAP_FILE, "w"))
-    n = 0
+    n = spike_groups(st, hits, now)
     for t, h in sorted(hits.items(), key=lambda x: (x[0] not in HOLDINGS, -x[1]["speed"])):
         if t in st["spiked"] or (st["spike_n"] >= SPIKE_PER_DAY and t not in HOLDINGS):
             continue
@@ -1426,6 +1449,35 @@ def volume_spikes(st, now):
         send(dict(ticks=[t], title=news[0] if news else f"{h['name']}: no headline yet, I keep checking for an hour", link=news[1] if news else f"https://finance.yahoo.com/quote/{t}", summ="",
                   src="⚡ Volume spike", when="right now", tag="UP" if up else "DOWN", plain="" if news else "Trading just exploded and no news explains it yet. The news may be on X, or there may be none.",
                   read=[f"{h['speed']}x its normal trading speed", f"{h['now']:+.1f}% in the last {h['mins']} minutes"], color=GREEN if up else RED))
+    return n
+
+
+def topic_headline(st, topic, now):
+    """Freshest trusted headline of the last 14 hours that is about this topic, even if it does not name the stock."""
+    hs = [h for h in st["hl"] if topic in h["topic"] and now - h["pub"] < 14 * 3600 and not h["topic"].startswith("new topic")]
+    return max(hs, key=lambda h: (h["n"], -h["tier"], h["pub"]), default=None)
+
+
+def spike_groups(st, hits, now):
+    """Dec 23: six rare-earth stocks spiked within 15 minutes and got six cards, most saying 'no headline', with the reason already in the feed."""
+    n, st["grp"] = 0, {k: v for k, v in st.get("grp", {}).items() if now - v[0] < 3 * 3600}
+    for topic, _, names in LINKS:
+        now_up = [t for t in names.split() if t in hits and t not in st["spiked"]]
+        if not now_up:
+            continue
+        side = [t for t in now_up if (hits[t]["pct"] > 0) == (hits[now_up[0]]["pct"] > 0)]
+        if topic in st["grp"]:
+            st["spiked"] += side; continue            # the group already had its card
+        news = topic_headline(st, topic, now)
+        if len(side) < 2 and not (news and side[0] not in HOLDINGS):
+            continue
+        st["grp"][topic] = [now]; st["spiked"] += side; st["spike_n"] += 1; n += 1
+        up = hits[side[0]]["pct"] > 0
+        send(dict(ticks=side, title=news["title"] if news else f"{len(side)} {topic} stocks are spiking together", link=news["link"] if news else f"https://finance.yahoo.com/quote/{side[0]}",
+                  summ=news.get("sum", "") if news else "", src="⚡ Volume spike", when=topic, tag="GROUP " + ("UP" if up else "DOWN"),
+                  plain="Likely reason: the headline above. It is about this group, not one company." if news else "Several stocks of the same kind jumping at once usually means one story. No headline found yet.",
+                  extra=[("Spiking now", "\n".join(f"{'📈' if up else '📉'} **{t}** {hits[t]['pct']:+.1f}% (${hits[t]['px']:,.2f}), {hits[t]['speed']}x speed" for t in side)),
+                         ("Same group, watch", ", ".join(t for t in names.split() if t not in side)[:200] or "none")], read=[], color=GREEN if up else RED))
     return n
 
 
@@ -1631,8 +1683,8 @@ def source_check(st, now):
         last = max([t for u, t in st["feed_ok"].items() if re.search(rx, u)] or [0])
         why = sorted({e for u, e in st["feed_err"].items() if re.search(rx, u) and e})
         (ok if now - last < 86400 else dead).append(name if now - last < 86400 else f"{name} ({', '.join(why) or 'no answer'})")
-    if [x.split(" (")[0] for x in dead] != [x.split(" (")[0] for x in st.get("dead") or []] or "dead_v2" not in st:
-        st["dead_v2"] = 1
+    if [x.split(" (")[0] for x in dead] != [x.split(" (")[0] for x in st.get("dead") or []] or "dead_v3" not in st:
+        st["dead_v3"] = 1
         st["dead"] = dead
         send(f"🔧 **SOURCE CHECK**\n✅ Working ({len(ok)}): {', '.join(ok)}" + (f"\n❌ Not answering: {', '.join(dead)}" if dead else "\nEverything answers."))
 
@@ -1745,7 +1797,7 @@ def build_card(d):
         except Exception as e:
             print("facts error", ticks[0], str(e)[:80])
     title = re.sub(r"[\[\]]", "", d["title"])[:240]
-    body = f"### {'Watch: ' if d.get('group') else ''}{' ・ '.join(ticks[:6]) or 'Big picture'}\n**[{title}]({d['link']})**"
+    body = f"### {'Watch: ' if d.get('group') else ''}{' ・ '.join(ticks[:9]) or 'Big picture'}\n**[{title}]({d['link']})**"
     if what:
         body += f"\n\n**What's happening**\n{what}"
     if d.get("plain"):
@@ -1815,7 +1867,7 @@ def main():
             hdr["Accept"] = "application/rss+xml, application/atom+xml, application/xml, text/xml, */*"
             r = requests.get(url, headers=hdr, timeout=20)
             feed = feedparser.parse(r.content)
-            st["feed_err"][url] = "" if feed.entries else f"HTTP {r.status_code}" if r.status_code != 200 else "empty"
+            st["feed_err"][url] = "" if feed.entries else f"HTTP {r.status_code}" + (": " + " ".join(re.sub(r"<[^>]+>", " ", re.sub(r"(?is)<(style|script).*?</\1>", "", r.text)).split())[:90] if "sec.gov" in url else "") if r.status_code != 200 else "empty"
             if r.status_code != 200:
                 continue
         except Exception as e:
@@ -1886,6 +1938,13 @@ def main():
     alerts = official_alerts(st, now)
     # 4) SCOOP alerts: credible early stories, posted before the stock moves
     for c, w, k, n, link in stories:
+        if c["kind"] in ("THEME", "RUMOR") and not c["tick"]:
+            topic = headline_ticks(c["title"])[1]
+            st["topic_t"] = {x: v for x, v in st.get("topic_t", {}).items() if now - v < 12 * 3600}
+            if topic in st["topic_t"]:
+                continue
+            if topic and is_scoop(c, n) and not already(w, k):
+                st["topic_t"][topic] = now
         if is_scoop(c, n) and not already(w, k):
             if now - c.get("pub", now) > 3 * 3600:
                 continue                                # old news that only just showed up in a feed
