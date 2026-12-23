@@ -9,6 +9,7 @@
 # Universe = od2.py's list + today's market-wide gainers/actives ($2B+); market-wide names are remembered in retest_watch.csv.
 import os, re, csv, datetime as dt, warnings
 import yfinance as yf
+import fillday  # repairs days missing from Yahoo
 warnings.filterwarnings('ignore')
 H = os.path.dirname(os.path.abspath(__file__))
 WATCH = os.path.join(H, 'retest_watch.csv')

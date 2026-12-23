@@ -1,5 +1,6 @@
 # CLOSE LEVELS: holdings lines, spec tracker, 200-week lines, paper book, VIX signals A-C. Prints lines; ALERT lines start with "!!".
 import yfinance as yf, json, os, warnings; warnings.filterwarnings('ignore')
+import fillday  # repairs days missing from Yahoo
 H = os.path.dirname(os.path.abspath(__file__)); C = json.load(open(os.path.join(H, 'config.json')))
 names = sorted(set(C['levels']) | set(C['spec_tracker']) | set(C['paper_book']['positions']) | {'SPY', '^VIX', '^VIX3M'})
 c = yf.download(names, period='3mo', progress=False, auto_adjust=False)['Close']

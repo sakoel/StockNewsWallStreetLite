@@ -83,6 +83,7 @@ def selftest():
 if __name__ == '__main__':
     if '--selftest' in sys.argv: selftest()
     import yfinance as yf
+    import fillday  # repairs days missing from Yahoo
     cfg = json.load(open(os.path.join(HERE, 'config.json')))['divergence']
     tickers = sorted({t for items in cfg['baskets'].values() for key in items for t in key.split('/')})
     close = yf.download(tickers, period='2y', progress=False, auto_adjust=True)['Close']

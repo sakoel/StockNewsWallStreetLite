@@ -8,6 +8,7 @@
 #                      !! SQUEEZE WATCH = short >= 15% of float, days to cover >= 5, and borrow availability down >= 50% or fee up >= 50% over ~3 days.
 import os, re, json, datetime as dt, warnings
 import requests, yfinance as yf
+import fillday  # repairs days missing from Yahoo
 warnings.filterwarnings('ignore')
 H = os.path.dirname(os.path.abspath(__file__))
 cfg = json.load(open(os.path.join(H, 'config.json')))

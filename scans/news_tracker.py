@@ -5,6 +5,7 @@ import os, re, csv, json, statistics, datetime as dt, warnings
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 import requests, yfinance as yf
+import fillday  # repairs days missing from Yahoo
 warnings.filterwarnings('ignore')
 H = os.path.dirname(os.path.abspath(__file__))
 LOG = os.environ.get('TRACK_LOG', os.path.join(H, 'news_track.csv'))

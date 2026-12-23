@@ -1,5 +1,6 @@
 # BASE WATCH (Sako, Dec 8): crushed theme names in a quiet, flat base -> can run hard when their theme ignites (AUID/LAES pattern).
 import yfinance as yf, re, os, warnings; warnings.filterwarnings('ignore')
+import fillday  # repairs days missing from Yahoo
 src=open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'ignition.py')).read()
 TH={k:v.split() for k,v in re.findall(r"'([^']+)':'([^']*)'",src.split('KW=')[0]) if v.strip()}
 T=sorted({t for v in TH.values() for t in v} - {'QTUM'})

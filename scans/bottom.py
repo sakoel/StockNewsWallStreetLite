@@ -1,6 +1,7 @@
 # BOTTOM CHECKLIST (Sako, Dec 7). SPY options: GEX, zero-gamma flip, VEX, put/call + VIX term structure.
 # Convention: dealers long calls / short puts. Log -> bottom_log.csv (same folder) for "flip back" signals.
 import yfinance as yf, numpy as np, pandas as pd, datetime as dt, os, warnings; warnings.filterwarnings('ignore')
+import fillday  # repairs days missing from Yahoo
 from scipy.stats import norm
 HERE=os.path.dirname(os.path.abspath(__file__)); LOG=os.path.join(HERE,'bottom_log.csv'); r=0.04
 import time
