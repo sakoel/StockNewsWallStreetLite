@@ -5,12 +5,14 @@ H = os.path.dirname(os.path.abspath(__file__))
 HOOK = os.environ.get('SCANS_WEBHOOK', ''); PING = os.environ.get('PING_USER_ID', '')
 mode = sys.argv[1] if len(sys.argv) > 1 else 'close'
 et = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) - dt.timedelta(hours=5)
+# -I keeps outside modules out, but it also hides this folder, so fillday.py could not be found (Dec 23): add the folder back
+RUN = 'import sys, os, runpy; f = sys.argv[1]; sys.path.insert(0, os.path.dirname(f)); sys.argv = [f]; runpy.run_path(f, run_name="__main__")'
 plan = {'midday': ['ignition.py', 'bottom.py'], 'preclose': ['od2.py', 'ignition.py', 'bottom.py'],
         'close': ['levels.py', 'bottom.py', 'divergence.py', 'retest.py', 'flow.py', 'news_tracker.py'] + (['basewatch.py'] if et.weekday() == 4 else [])}[mode]
 parts, alerts = [], []
 for s in plan:
     try:
-        r = subprocess.run([sys.executable, '-I', os.path.join(H, s)], capture_output=True, text=True, timeout=280, cwd=H)
+        r = subprocess.run([sys.executable, '-I', '-c', RUN, os.path.join(H, s)], capture_output=True, text=True, timeout=280, cwd=H)
         txt = '\n'.join(l for l in (r.stdout or r.stderr).splitlines() if 'crumb' not in l.lower() and 'delisted' not in l.lower()
                         and 'Failed download' not in l and not l.startswith('[')).strip()
     except Exception as e:
