@@ -1337,6 +1337,7 @@ def headline_watch(st, now):
 # trading runs at many times its normal speed while the price is still going the same way. Works for any US stock.
 SPIKE_DAY, SPIKE_NOW = 5.0, 2.0         # moved at least this % today, and at least this % within the last 3-10 minutes
 SPIKE_VOL, SPIKE_USD = 8.0, 5e5         # trading at this many x its normal speed, and this many dollars per 10 minutes
+OWN_DAY, OWN_NOW, OWN_VOL = 3.0, 1.0, 3.0     # drops in stocks Sako owns: easier to trigger, big companies never trade at 8x speed (8x still needed before 10:00)
 SPIKE_PER_DAY, SPIKE_COINS_PER_DAY = 12, 4
 SNAP_FILE = "snap.json"
 COINS = {"BTC": (3.0, "MSTR COIN IREN"), "ETH": (4.0, "BMNR COIN"), "SOL": (5.0, "COIN"), "XRP": (5.0, "COIN"),
@@ -1398,7 +1399,11 @@ def find_spikes(quotes, snap, now):
             t0, p0, v0 = h[0]; mins = (now - t0) / 60
             w = 100 * (px / p0 - 1)
             speed = (vol - v0) / (avg / 390 * mins) if mins else 0
-            if mins >= 2.9 and abs(chg) >= SPIKE_DAY and abs(w) >= SPIKE_NOW and (w > 0) == (chg > 0) and speed >= SPIKE_VOL and (vol - v0) * px >= SPIKE_USD * mins / 10:
+            day, step, need = SPIKE_DAY, SPIKE_NOW, SPIKE_VOL
+            if t in HOLDINGS and chg < 0:
+                early = dt.datetime.fromtimestamp(now, dt.timezone(dt.timedelta(hours=-5))).hour < 10      # the open is always busy
+                day, step, need = OWN_DAY, OWN_NOW, SPIKE_VOL if early else OWN_VOL
+            if mins >= 2.9 and abs(chg) >= day and abs(w) >= step and (w > 0) == (chg > 0) and speed >= need and (vol - v0) * px >= SPIKE_USD * mins / 10:
                 out[t] = dict(pct=round(chg, 1), now=round(w, 1), mins=round(mins), speed=round(speed), px=px, cap=x.get("marketCap") or 0, name=x.get("shortName") or t)
         snap[t] = (h + [[now, px, vol]])[-12:]
     return out
@@ -1436,13 +1441,14 @@ def volume_spikes(st, now):
                                 q("gte", ["intradayprice", 1]), q("gt", ["dayvolume", 200000])]), sortField="percentchange", sortAsc=op == "lt", size=250)
         quotes += [x for x in r["quotes"] if x["symbol"].isalpha()
                    and dt.datetime.fromtimestamp(x.get("regularMarketTime") or 0, et.tzinfo).date() == et.date()]
-    hits = {t: h for t, h in find_spikes(quotes, snap, now).items() if h["pct"] > 0}      # Sako, Dec 23: spikes UP only
+    hits = {t: h for t, h in find_spikes(quotes, snap, now).items() if h["pct"] > 0 or t in HOLDINGS}      # Sako, Dec 23: spikes UP only, drops just for what he owns
     json.dump({t: v for t, v in snap.items() if now - v[-1][0] < 900}, open(SNAP_FILE, "w"))
-    n = spike_groups(st, hits, now)
+    n = spike_groups(st, {t: h for t, h in hits.items() if h["pct"] > 0}, now)
     for t, h in sorted(hits.items(), key=lambda x: (x[0] not in HOLDINGS, -x[1]["speed"])):
-        if t in st["spiked"] or (st["spike_n"] >= SPIKE_PER_DAY and t not in HOLDINGS):
+        key = t if h["pct"] > 0 else t + " down"        # a jump earlier today must not hide a drop later
+        if key in st["spiked"] or (st["spike_n"] >= SPIKE_PER_DAY and t not in HOLDINGS):
             continue
-        st["spiked"].append(t); st["spike_n"] += t not in HOLDINGS; n += 1
+        st["spiked"].append(key); st["spike_n"] += t not in HOLDINGS; n += 1
         news = own_headline(st, t, h["name"], now)
         if not news:
             st["want"][t] = [now, h["name"], h["pct"]]

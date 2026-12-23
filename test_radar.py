@@ -120,11 +120,19 @@ def _run(rows):
     for i, (px, vol) in enumerate(rows):
         hit += [i] if n.find_spikes(_q(px, vol), sn, 1000 + 60 * i) else []
     return hit
+def _own(sym, t0):
+    sn, hit = {}, []
+    for i, (px, vol) in enumerate([(131.0, 50.0e6), (130.4, 51.9e6), (129.8, 53.8e6), (129.3, 55.8e6)]):
+        q = [dict(symbol=sym, regularMarketPrice=px, regularMarketVolume=vol, averageDailyVolume3Month=190e6, regularMarketChangePercent=100 * (px / 134.93 - 1), marketCap=3e12, shortName=sym)]
+        hit += [i] if n.find_spikes(q, sn, t0 + 60 * i) else []
+    return hit
 ZEC = [599.8, 599, 598.5, 598, 599, 600, 601.4, 602, 601, 601.4, 602.0, 635.5, 657.7]
 CHECKS += [
     ("CYPH volume spike fires within 3 minutes", _run([(9.62, 1.00e6), (9.70, 1.04e6), (9.78, 1.09e6), (9.90, 1.15e6)]) == [3]),
     ("same price move on normal volume does not", not _run([(9.62, 1.00e6), (9.70, 1.003e6), (9.78, 1.005e6), (9.90, 1.008e6)])),
     ("heavy volume but fading price does not", not _run([(10.4, 1.00e6), (10.2, 1.04e6), (10.0, 1.09e6), (9.90, 1.15e6)])),
+    ("a stock he owns dropping on 4x volume fires after 10:00, another stock does not", _own("NVDA", 72000) == [3] and not _own("AMD", 72000)),
+    ("the busy open does not trigger it", not _own("NVDA", 52500)),
     ("ZEC jump fires at 14:55", list(n.coin_moves({"ZEC": ZEC})) == ["ZEC"]),
 ]
 # Dec 22: original sources (SEC filings, Pentagon, AI labs' own pages)
