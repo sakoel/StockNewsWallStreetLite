@@ -109,6 +109,8 @@ GNEWS = ['"sources say" (acquisition OR merger OR deal OR stake)', '"people fami
 # =============================================================================================
 
 WEBHOOK = os.environ.get("DISCORD_WEBHOOK", "")
+EARN_HOOK = os.environ.get("EARNINGS_WEBHOOK", "")      # Sako, Dec 23: own #earnings channel. Empty = earnings cards are off
+EARN_BIG, EARN_MID, EARN_MOVE, EARN_PER_DAY = 1e10, 2e9, 5.0, 40   # $10B+ always, $2B+ only if it moves 5%, watched names always
 SEC_UA = os.environ.get("SEC_UA") or "news-radar"
 if "@" not in SEC_UA:      # sec.gov refuses readers without a contact address (Dec 22: the server had none, so every filing was missed)
     SEC_UA += " sakoel@users.noreply.github.com"
@@ -1574,6 +1576,8 @@ def sec_worth(title, summary):
         return 0
     if title.startswith("424B5"):
         return 2 if t in WATCH else 0
+    if EARN_HOOK and re.search(r"Item\s*2\.02", summary):
+        return 2 if t in WATCH else 1
     items = {i for i in re.findall(r"Item\s*(\d\.\d\d)", re.sub("<[^>]+>", " ", summary)) if i in ITEMS}
     return 0 if not items else 2 if t in WATCH else 1 if "1.01" in items or SEC_BIG & items else 0
 
@@ -1632,6 +1636,82 @@ def sec_card(x, when, link):
                 color={"🟢": GREEN, "🔴": RED}.get(x["icon"], GREY))
 
 
+def press_release(link):
+    """Text of the earnings press release (exhibit 99) attached to an 8-K."""
+    hdr = {"User-Agent": SEC_UA}
+    page = requests.get(link, headers=hdr, timeout=15).text
+    rows = [r for r in re.findall(r"(?is)<tr.*?</tr>", page) if re.search(r"EX-99", r)]
+    for r in sorted(rows, key=lambda r: "EX-99.1" not in r):
+        m = re.search(r'href="(/Archives/edgar/data/[^"]+\.html?)"', r)
+        if m:
+            doc = re.sub(r"(?is)<(script|style).*?</\1>", " ", requests.get("https://www.sec.gov" + m.group(1), headers=hdr, timeout=20).text)
+            return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"(?i)</(p|div|li|tr|h\d)>|<br[^>]*>", " . ", doc))))
+    return ""
+
+
+def earnings_lines(text):
+    """The few lines of a release that matter: sales, profit per share, and what the company expects next."""
+    out, used = [], set()
+    parts = [re.sub(r"^[\s.•·●▪–-]+", "", x).strip() for x in re.split(r"(?<=[a-z0-9)%])\s*\.\s+(?=[A-Z•·●▪–-])|\s[•●▪]\s", text[:25000])]
+    for name, rx in (("Sales", r"\b(revenues?|net sales|total sales)\b.*\$"), ("Profit", r"(per (diluted )?share|\beps\b).*\$|\$.*(per (diluted )?share|\beps\b)"),
+                     ("Next", r"(guidance|outlook|expects?|anticipates?|forecast|raises?|reaffirm).*(\$|%)")):
+        for x in parts:
+            if 25 <= len(x) <= 420 and x not in used and re.search(rx, x, re.I) and not re.search(r"forward.looking|conference call|non-gaap measure|dividend|repurchase", x, re.I):
+                x = x.rstrip(" ."); used.add(x); out.append(f"**{name}:** {x[:260].rsplit(' ', 1)[0] + '…' if len(x) > 260 else x}"); break
+    return out
+
+
+def earnings(st, e, now, final=False):
+    """One card per report in #earnings."""
+    import yfinance as yf
+    cik = re.search(r"\((\d{10})\)", e["title"]); t = CIK2T.get(int(cik.group(1)))
+    if not t or t in st["earned"] or len(st["earned"]) >= EARN_PER_DAY and t not in WATCH:
+        return False
+    cap = cap_of(t)
+    y = yf.Ticker(t)
+    if t not in WATCH and cap < EARN_BIG:
+        if cap < EARN_MID:
+            return False
+        try:
+            b = y.history(period="2d", interval="5m", prepost=True)["Close"].dropna()
+            old = b[b.index.map(lambda x: x.timestamp()) <= e["pub"] - 300]
+            move = 100 * (b.iloc[-1] / old.iloc[-1] - 1) if len(old) else 0
+        except Exception:
+            move = 0
+        if abs(move) < EARN_MOVE:
+            if not final:
+                st["earn_wait"].append(dict(e, due=now + 900))     # the reaction takes a few minutes: look once more
+            return False
+    text = press_release(e["link"])
+    lines = earnings_lines(text)
+    if not lines:
+        return False
+    read = []
+    try:
+        c = y.calendar or {}
+        if c.get("Earnings Average") is not None and c.get("Earnings Date") and abs((c["Earnings Date"][0] - dt.date.today()).days) <= 3:     # else it is already next quarter's estimate
+            read.append(f"Expected profit: ${c['Earnings Average']:.2f} a share")
+            if c.get("Revenue Average"):
+                read.append(f"Expected sales: ${big_num(c['Revenue Average'])}")
+    except Exception:
+        pass
+    read.append("Compare that with what the company reported" if read else "Watch how the price reacts over the next hour")
+    st["earned"].append(t)
+    name = re.sub(r"\s*\(\d{10}\).*", "", e["title"].split(" - ", 1)[-1]).title()
+    send(dict(ticks=[t], title=f"{name} reported earnings", link=e["link"], summ="", what="\n".join(lines), src="Earnings", when=ago(e["pub"], now), tag="REPORT", plain="", read=read, color=BLUE), EARN_HOOK)
+    return True
+
+
+def earnings_again(st, now):
+    due = [e for e in st["earn_wait"] if now >= e["due"]]
+    st["earn_wait"] = [e for e in st["earn_wait"] if now < e["due"]]
+    for e in due[:8]:
+        try:
+            earnings(st, e, now, final=True)
+        except Exception as ex:
+            print("earnings error", str(ex)[:120])
+
+
 def pentagon(text):
     """Today's Pentagon contract list -> [(ticker, company, amount text, % of company)] worth showing."""
     out = {}
@@ -1651,6 +1731,8 @@ def pentagon(text):
 def official_alerts(st, now):
     """Reads the filings and contract lists queued by the feed loop. A few per run, so a busy hour can't slow the radar down."""
     alerts, t0 = [], time.time()
+    if EARN_HOOK:
+        earnings_again(st, now)
     st["sec_q"].sort(key=lambda e: -e["rank"])
     while st["sec_q"] and time.time() - t0 < 25:
         e = st["sec_q"].pop(0)
@@ -1663,6 +1745,11 @@ def official_alerts(st, now):
                     text = "🟢 **PENTAGON CONTRACTS TODAY**\n🏛️ Government · " + when + "".join(f"\n• **${t}** {n}: {u}" + (f" ({p:.1f}% of the company)" if p >= 0.1 else "") for t, n, u, p in rows[:6]) + f"\n↳ {e['link']}"
                     alerts.append((12, ping([r[0] for r in rows]) + text, None, None, None, "orig"))
                 continue
+            if EARN_HOOK and re.search(r"Item\s*2\.02", e["summary"]):
+                try:
+                    earnings(st, e, now)
+                except Exception as ex:
+                    print("earnings error", str(ex)[:120])
             x = sec_filing(e)
             if x:
                 score = 25 if x["t"] in HOLDINGS else 14 if x["mine"] else 10
@@ -1787,7 +1874,7 @@ def ticker_facts(t):
 
 def ask_claude(d):
     """Link that opens a new Claude chat with a question about this alert typed in. Never mentions what Sako owns: links can end up in logs."""
-    q = (f"News alert on {', '.join(d['ticks'][:4]) or 'the market'}: \"{re.sub(r'[*_`]', '', d['title'])[:180]}\" ({d['src'][2:].strip()}). "
+    q = (f"News alert on {', '.join(d['ticks'][:4]) or 'the market'}: \"{re.sub(r'[*_`]', '', d['title'])[:180]}\" ({re.sub(r"[^A-Za-z' ]", "", d["src"]).strip()}). "
          "Explain it like I'm 5: what happened, how good or bad is it for the stock, is it already priced in, and what should I watch next? Check the latest news and price first. "
          "Before answering, read my Google Doc \"Market System RUNBOOK (scheduled runs)\" for my rules and setups, and say if this fits any of them. Keep it short. Research only.")
     if not re.search(r"news\.google|yahoo\.com/quote", d["link"]) and len(d["link"]) < 200:
@@ -1797,7 +1884,7 @@ def ask_claude(d):
 
 def build_card(d):
     ticks, facts, about = d["ticks"], [], ""
-    what = describe(d)
+    what = d.get("what") or describe(d)
     if ticks and not d.get("group"):
         try:
             facts, about = ticker_facts(ticks[0])
@@ -1823,16 +1910,17 @@ def build_card(d):
                 footer=dict(text="News Radar · unverified · research only"))
 
 
-def send(text):
+def send(text, hook=""):
     """text = a plain message, or a dict that becomes a card."""
     body = {"content": text[:1990]} if isinstance(text, str) else None
     if body is None:
         body = {"content": ping([] if text.get("group") else text["ticks"]), "embeds": [build_card(text)]}
-    if WEBHOOK:
-        r = requests.post(WEBHOOK, json={**body, "username": "News Radar", "allowed_mentions": {"users": [PING_USER_ID] if PING_USER_ID else []}}, timeout=15)
+    hook = hook or WEBHOOK
+    if hook:
+        r = requests.post(hook, json={**body, "username": "News Radar", "allowed_mentions": {"users": [PING_USER_ID] if PING_USER_ID else []}}, timeout=15)
         if r.status_code >= 400 and "embeds" in body:       # a card Discord refuses still goes out as text
             print("card refused", r.status_code, r.text[:200])
-            requests.post(WEBHOOK, json={"content": f"{body['embeds'][0]['author']['name']}\n{body['embeds'][0]['description']}"[:1990], "username": "News Radar"}, timeout=15)
+            requests.post(hook, json={"content": f"{body['embeds'][0]['author']['name']}\n{body['embeds'][0]['description']}"[:1990], "username": "News Radar"}, timeout=15)
         time.sleep(1.2)
     else:
         print(json.dumps(body, indent=1, ensure_ascii=False) if "embeds" in body else body["content"], "\n---")
@@ -1853,10 +1941,10 @@ def main():
     seen, today, now = set(st["seen"]), (dt.datetime.utcnow() - dt.timedelta(hours=5)).date().isoformat(), time.time()
     seen_order = list(st["seen"])                  # oldest first; new keys are appended so the cap drops the OLDEST
     if st["day"] != today:
-        st.update(day=today, count=0, night=0, news=0, orig=0, moves=0, movers={}, vip={})
+        st.update(day=today, count=0, night=0, news=0, orig=0, earned=[], moves=0, movers={}, vip={})
     if st.get("lab_day") != today:
         st.update(lab_day=today, coin_n=0, spike_n=0, spiked=[], want={}, ai_n=0, hl_n=0, hunt_n=0)
-    for k0, v0 in (("ai_hits", {}), ("gh", {}), ("hl", []), ("hl_done", {}), ("coins", {}), ("sec_q", []), ("feed_ok", {}), ("feed_err", {}), ("orig", 0), ("coin_n", 0), ("spike_n", 0), ("spiked", []), ("want", {}), ("hl_n", 0), ("hunt_n", 0), ("hunted", {}), ("buzz", {}), ("lex", {}), ("looked", {}), ("night", 0), ("news", 0), ("moves", 0), ("vip", {})):
+    for k0, v0 in (("ai_hits", {}), ("gh", {}), ("hl", []), ("hl_done", {}), ("coins", {}), ("sec_q", []), ("earned", []), ("earn_wait", []), ("feed_ok", {}), ("feed_err", {}), ("orig", 0), ("coin_n", 0), ("spike_n", 0), ("spiked", []), ("want", {}), ("hl_n", 0), ("hunt_n", 0), ("hunted", {}), ("buzz", {}), ("lex", {}), ("looked", {}), ("night", 0), ("news", 0), ("moves", 0), ("vip", {})):
         st.setdefault(k0, v0)
     st["posted"] = [p for p in st["posted"] if now - p["t"] < 24 * 3600]
     spike_watch(st, now)                           # first, before the feeds: speed matters most here

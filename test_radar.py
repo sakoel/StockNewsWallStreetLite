@@ -208,6 +208,12 @@ CHECKS += [
     ("law-firm and listicle headlines are junk", all(re.search(n.JUNK, x.lower()) for x in ("Greenberg Traurig Represents MRO Holdings in AAR's $1.7B Controlling Interest Acquisition", "NIO (NIO) Stock Still Looks Cheap As Shares Fell 91%", "A 65-Year-Old Who Bought 1,000 MP Materials Shares at $20", "What Is Zcash? The Coin Where 29% of the Supply Is Hidden"))),
     ("real deals still pass", n.is_scoop(n.classify("Ondas Secures Approximately $60 Million Contract from European NATO Member (NYSE: ONDS)", "", "https://www.globenewswire.com"), 1) and n.is_scoop(n.classify("Palo Alto Networks to Acquire Terra Security", "", "https://www.prnewswire.com"), 1)),
 ]
+_er = ("Micron Reports Results . First quarter revenue was $13.6 billion, up 57% from a year ago . GAAP net income of $4.80 per diluted share . "
+       "The company expects second quarter revenue of $18.7 billion plus or minus $400 million . This release contains forward-looking statements about revenue of $1 billion . ")
+CHECKS += [
+    ("earnings release: sales, profit and guidance are picked out", [x.split(":")[0] for x in n.earnings_lines(_er)] == ["**Sales", "**Profit", "**Next"] and "18.7" in n.earnings_lines(_er)[2]),
+    ("earnings are off without their own webhook", n.sec_worth("8-K - X (0000000001) (Filer)", "Item 2.02: Results") == 0),
+]
 n.filing_text, n.cap_of = _real[:2]; n.CIK2T.clear(); n.CIK2T.update(_real[2])
 for name, ok in CHECKS:
     fails += not ok
