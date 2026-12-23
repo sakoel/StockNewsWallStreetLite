@@ -729,7 +729,7 @@ LINKS = SECTORS + [
     ("oil", r"\boil (price|supply|market)s?|\bopec\b|hormuz|crude", "XOM CVX OXY CNQ SU DAL UAL"),
     ("weight-loss drugs", r"glp-1|obesity|weight.loss", "LLY NVO VKTX AMGN"),
     ("cannabis", r"cannabis|marijuana|rescheduling", "MSOS TLRY CGC"),
-    ("rare earths", r"rare earths?|critical minerals?|antimony", "USAR MP CRML UAMY UUUU ALOY TMC NB AREC"),
+    ("rare earths", r"rare[ -]earths?|critical minerals?|antimony", "USAR MP CRML UAMY UUUU ALOY TMC NB AREC"),
     ("flying taxis / robotaxis", r"evtol|air tax\w+|robotax\w+", "JOBY ACHR TSLA PONY")]
 MOVED = (r"\b(jump|surge|soar|rall(y|ie)|climb|spike|pop|rise|gain|leap|rocket|skyrocket|plunge|tumble|sink|slump|drop|fall|slide|crash|dive|slip|sank|fell|rose|plummet)(s|es|ed|d|ing)?\b"
          r"|\b(up|down) \d+(\.\d+)?%|why .*(stock|shares)|extends? (losses|gains)|hits? (a )?(new |record |all-time )*(high|low)")
@@ -741,6 +741,7 @@ def headline_ticks(title):
     low = title.lower()
     named = [t for t in WATCH if (t not in AMBIG and len(t) > 2 and re.search(rf"\b{t}\b", title)) or re.search(rf"\${t}\b|\(\w*:?\s?{t}\)", title)]
     named += [t for n, t in NAMES.items() if re.search(rf"\b{re.escape(n)}\b", low) and t not in named]
+    named += [t for _, _, k in LINKS for t in k.split() if len(t) >= 4 and t not in named and re.search(rf"\b{t}\b", title)]
     named += [m.upper() for m in LISTED.findall(title) if m.upper() not in named]
     named += [t for t in sec_ticks(title) if t not in named]
     named = [c for c, rx in COIN_NAMES.items() if re.search(rx, low)] + ([t for t in named if t != "ANT"] if ai_lab(title) else named)   # the lab is the source, not the trade

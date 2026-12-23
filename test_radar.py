@@ -192,6 +192,7 @@ n.send = _send
 CHECKS += [
     ("Dec 23 rare-earth scoop leads with USAR, MP, CRML, not Nvidia", _ht[2][:3] == ["USAR", "MP", "CRML"] and "NVDA" in _ht[2]),
     ("six rare-earth spikes make one card with the reason", (_n1, _n2, len(_sent)) == (1, 0, 1) and _sent[0]["ticks"] == ["USAR", "CRML", "TMC"] and "China weighs" in _sent[0]["title"]),
+    ("hyphenated rare-earth headline names the right stocks", {"USAR", "CRML"} <= set(n.headline_ticks("MP, USAR, CRML Rise As China Reportedly Weighs Broader Rare-Earth Curbs Over US Chip Bill")[0])),
     ("an unrelated spike still gets its own card", "HUBG" not in _sg["spiked"]),
     ("Google summary cannot tag an airstrike as GOOG", not (n.classify("Pakistani airstrike in Afghanistan kills 12, Taliban government says - Reuters", "Google to delay AI launch", _g) or {}).get("tick")),
     ("market wrap is not an Nvidia deal", (n.classify("Asia stocks edge higher as Trump casts doubts on sweeping chip curbs - Reuters", "Nvidia signs $5 billion order", _g) or {}).get("kind") != "DEAL"),
