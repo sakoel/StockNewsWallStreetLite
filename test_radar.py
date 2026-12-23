@@ -214,6 +214,13 @@ CHECKS += [
     ("earnings release: sales, profit and guidance are picked out", [x.split(":")[0] for x in n.earnings_lines(_er)] == ["**Sales", "**Profit", "**Next"] and "18.7" in n.earnings_lines(_er)[2]),
     ("earnings are off without their own webhook", n.sec_worth("8-K - X (0000000001) (Filer)", "Item 2.02: Results") == 0),
 ]
+_d0 = 1798038000                                                     # Dec 23 2026, 10:00 ET
+_b = lambda a, b, c: [(_d0 - 5 * 86400, a), (_d0 - 86400, b), (_d0, c)]
+_tr = {r["name"]: r for r in n.theme_rows({"USAR": _b(4.5, 5.56, 6.6), "MP": _b(32.5, 40.84, 44.0), "CRML": _b(2.1, 2.5, 3.39), "NVDA": _b(130, 134.9, 135.9)}, None, _d0)}
+CHECKS += [
+    ("theme board: rare earths up and marked late, one-stock themes left out", "rare earths" in _tr and "AI chips" not in _tr and n.theme_stage(_tr["rare earths"], True).startswith("🟠 Late")),
+    ("theme with fresh news and a small move is early", n.theme_stage(dict(day=1.5, week=3), True).startswith("🟢 Early") and "Falling" in n.theme_stage(dict(day=-4, week=30), True)),
+]
 n.filing_text, n.cap_of = _real[:2]; n.CIK2T.clear(); n.CIK2T.update(_real[2])
 for name, ok in CHECKS:
     fails += not ok

@@ -110,6 +110,7 @@ GNEWS = ['"sources say" (acquisition OR merger OR deal OR stake)', '"people fami
 
 WEBHOOK = os.environ.get("DISCORD_WEBHOOK", "")
 EARN_HOOK = os.environ.get("EARNINGS_WEBHOOK", "")      # Sako, Dec 23: own #earnings channel. Empty = earnings cards are off
+THEME_HOOK = os.environ.get("THEMES_WEBHOOK", "")        # Sako, Dec 23: own #themes channel (live board + theme news). Empty = theme news stays in the main channel
 EARN_BIG, EARN_MID, EARN_MOVE, EARN_PER_DAY = 1e10, 2e9, 5.0, 40   # $10B+ always, $2B+ only if it moves 5%, watched names always
 SEC_UA = os.environ.get("SEC_UA") or "news-radar"
 if "@" not in SEC_UA:      # sec.gov refuses readers without a contact address (Dec 22: the server had none, so every filing was missed)
@@ -704,7 +705,7 @@ def lab_watch(st, now, today):
         except Exception as e:
             print("github error", str(e)[:120])
     for x in posts:
-        send(x + "\n_Unverified auto-alert. Research only._")
+        send(x + "\n_Unverified auto-alert. Research only._", THEME_HOOK)
     return len(posts)
 
 
@@ -1382,8 +1383,9 @@ def coin_alerts(st, now):
         ties = COINS[c][1].split()
         stocks = " · ".join(f"${t}" + (f" ${px[t][0]:.2f} ({px[t][1]:+.1f}% today)" if t in px else "") for t in ties) or "no US stock I track"
         head = next((h for h in sorted(st["hl"], key=lambda h: -h["pub"]) if c in h["named"]), None)
+        why = head["title"] if head and now - head["pub"] < 6 * 3600 else "no headline yet. The price moved first; I post the headline when it shows up."
         out.append(f"🪙 **{c} {'UP' if pct > 0 else 'DOWN'} {abs(pct)}% IN ONE HOUR** · ${last:,.2f}\n**Stocks tied to it:** {stocks}\n"
-                   f"**Why:** {head["title"] if head and now - head["pub"] < 6 * 3600 else 'no headline yet. The price moved first; I post the headline when it shows up.'}\n"
+                   f"**Why:** {why}\n"
                    f"**Careful:** fast coin moves often give a lot back.")
     return out
 
@@ -1874,7 +1876,8 @@ def ticker_facts(t):
 
 def ask_claude(d):
     """Link that opens a new Claude chat with a question about this alert typed in. Never mentions what Sako owns: links can end up in logs."""
-    q = (f"News alert on {', '.join(d['ticks'][:4]) or 'the market'}: \"{re.sub(r'[*_`]', '', d['title'])[:180]}\" ({re.sub(r"[^A-Za-z' ]", "", d["src"]).strip()}). "
+    outlet = re.sub(r"[^A-Za-z' ]", "", d["src"]).strip()
+    q = (f"News alert on {', '.join(d['ticks'][:4]) or 'the market'}: \"{re.sub(r'[*_`]', '', d['title'])[:180]}\" ({outlet}). "
          "Explain it like I'm 5: what happened, how good or bad is it for the stock, is it already priced in, and what should I watch next? Check the latest news and price first. "
          "Before answering, read my Google Doc \"Market System RUNBOOK (scheduled runs)\" for my rules and setups, and say if this fits any of them. Keep it short. Research only.")
     if not re.search(r"news\.google|yahoo\.com/quote", d["link"]) and len(d["link"]) < 200:
@@ -1908,6 +1911,88 @@ def build_card(d):
         fields.append(dict(name="Our read", value="\n".join("> " + r for r in d["read"])[:1000], inline=True))
     return dict(author=dict(name=f"{d['src']} · {d['tag']}" + (f" · {d['when']}" if d.get("when") else "")), description=body[:4090], color=d["color"], fields=fields,
                 footer=dict(text="News Radar · unverified · research only"))
+
+
+def theme_rows(bars, spy, now):
+    """bars: {ticker: [(time, price)] hourly, 5 days}. Per theme: middle stock's move today and over 5 days, and its strongest names."""
+    et = dt.timezone(dt.timedelta(hours=-5)); today = dt.datetime.fromtimestamp(now, et).date()
+
+    def moves(t):
+        b = bars.get(t) or []
+        old = [p for x, p in b if dt.datetime.fromtimestamp(x, et).date() < today and dt.datetime.fromtimestamp(x, et).hour < 16]
+        return (100 * (b[-1][1] / old[-1] - 1), 100 * (b[-1][1] / old[0] - 1)) if old and dt.datetime.fromtimestamp(b[-1][0], et).date() == today else None
+    rows, mid = [], lambda v: sorted(v)[len(v) // 2] if len(v) % 2 else sum(sorted(v)[len(v) // 2 - 1:len(v) // 2 + 1]) / 2
+    for name, _, names in LINKS:
+        mv = {t: m for t in dict.fromkeys(names.split()) if t not in COINSET and (m := moves(t))}
+        if len(mv) >= 3:
+            rows.append(dict(name=name, day=mid([m[0] for m in mv.values()]), week=mid([m[1] for m in mv.values()]), mv=mv))
+    return rows
+
+
+def theme_stage(row, fresh_news):
+    """Plain label for how far along a theme is. My own cut-offs, not a tested signal."""
+    d, w = row["day"], row["week"]
+    if d <= -2:
+        return "🔴 Falling"
+    if w >= 20:
+        return "🟠 Late: already up a lot this week"
+    if d >= 2 and w >= 8:
+        return "🟢 Running"
+    if d >= 1 and fresh_news:
+        return "🟢 Early: fresh news, small move so far"
+    return "⚪ Moving, no clear news" if abs(d) >= 1.5 else "⚪ Quiet"
+
+
+def theme_board(st, now):
+    """One message in #themes that rewrites itself every 10 minutes. A new one starts each trading day."""
+    et = dt.datetime.fromtimestamp(now, dt.timezone(dt.timedelta(hours=-5)))
+    if et.weekday() >= 5 or not 7 <= et.hour < 20:
+        return
+    import yfinance as yf
+    names = sorted({t for _, _, k in LINKS for t in k.split() if t not in COINSET} | {"SPY"})
+    d = yf.download(names, period="5d", interval="60m", prepost=True, progress=False, auto_adjust=False)["Close"]
+    bars = {t: [(x.timestamp(), float(v)) for x, v in d[t].dropna().items()] for t in names if t in d}
+    rows = theme_rows(bars, bars.get("SPY"), now)
+    if not rows:
+        return
+    rows.sort(key=lambda r: -r["day"])
+    pick = []
+    for r in [r for r in rows if r["day"] >= 1.5][:8] + [r for r in rows[::-1] if r["day"] <= -1.5][:6]:
+        if not any(len(set(r["mv"]) & set(o["mv"])) >= 3 for o in pick) and sum((o["day"] > 0) == (r["day"] > 0) for o in pick) < (5 if r["day"] > 0 else 3):
+            pick.append(r)                            # two themes with mostly the same stocks count once
+    fields, sums = [], st.get("board_sum", {})
+    for r in pick:
+        news = topic_headline(st, r["name"], now)
+        best = sorted(r["mv"].items(), key=lambda x: -x[1][0] if r["day"] > 0 else x[1][0])[:4]
+        text = f"{theme_stage(r, bool(news))}\nToday {r['day']:+.1f}%, 5 days {r['week']:+.1f}% (middle stock)\n" + " · ".join(f"**{t}** {m[0]:+.1f}%" for t, m in best)
+        if news:
+            if news["title"] not in sums:
+                sums[news["title"]] = describe(dict(title=news["title"], link=news["link"], summ=news.get("sum", ""), ticks=[best[0][0]], group=True))[:200]
+            head = re.sub(r"[\[\]]", "", news["title"])[:140]
+            text += f"\n[{head}]({news['link']})" if len(news["link"]) < 420 else "\n" + head
+            text += f"\n{sums[news['title']]}" if sums[news["title"]] else ""
+        else:
+            text += "\nNo headline about it yet"
+        fields.append(dict(name=r["name"][:1].upper() + r["name"][1:], value=text[:1020], inline=False))
+    st["board_sum"] = dict(list(sums.items())[-60:])
+    q = f"Theme check. Top themes today: {', '.join(r['name'] for r in pick[:5])}. Explain like I'm 5 what is driving each, which is still early and which is late, and what to watch next. Check the latest news and prices first. Read my Google Doc \"Market System RUNBOOK (scheduled runs)\" for my rules. Keep it short. Research only."
+    card = dict(title=f"Theme board · {et:%a %b %d}", color=PURPLE, fields=fields,
+                description=("Which groups of stocks are moving together, and why." if pick else "No group is moving much right now.") + f"\n💬 **[Claude chat](https://claude.ai/new?q={requests.utils.quote(q, safe='')})**",
+                footer=dict(text=f"Updated {et:%H:%M} ET · refreshes every 10 minutes · research only"))
+    body = {"embeds": [card], "username": "News Radar", "allowed_mentions": {"parse": []}}
+    day = et.date().isoformat()
+    if st.get("board", [None])[0] == day:
+        r = requests.patch(f"{THEME_HOOK}/messages/{st['board'][1]}", json=body, timeout=15)
+        if r.status_code < 300:
+            return
+        print("board edit", r.status_code)
+        if r.status_code != 404:
+            return
+    r = requests.post(THEME_HOOK + "?wait=true", json=body, timeout=15)
+    if r.status_code < 300:
+        st["board"] = [day, r.json()["id"]]
+    else:
+        print("board post", r.status_code, r.text[:150])
 
 
 def send(text, hook=""):
@@ -2065,7 +2150,8 @@ def main():
     chosen = pick_alerts(alerts, st, market, (et.hour, et.minute) < (9, 30))
     room = len(chosen)
     for _, text, story, t, side, kind in chosen:
-        send(text if isinstance(text, dict) else text + "\n_Unverified auto-alert. Research only._")
+        to = THEME_HOOK if isinstance(text, dict) and text.get("group") else ""     # news about a group of stocks goes to #themes
+        send(text if isinstance(text, dict) else text + "\n_Unverified auto-alert. Research only._", to)
         if story:
             w, k, tick, title = story
             st["posted"].append({"t": now, "w": sorted(w), "k": list(k), "tick": tick, "title": title})
@@ -2089,6 +2175,12 @@ def main():
         lab_watch(st, now, today)
     except Exception as e:
         print("lab/coin error", str(e)[:120])
+    if THEME_HOOK and now - st.get("board_t", 0) >= 580:
+        st["board_t"] = now
+        try:
+            theme_board(st, now)
+        except Exception as e:
+            print("theme board error", str(e)[:160])
     # 6) SQUEEZE WATCH (own budget). A failure here must never stop the news alerts.
     if slow:
         try:
