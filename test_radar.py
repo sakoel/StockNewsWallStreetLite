@@ -151,7 +151,7 @@ CHECKS += [
     ("unwatched company with a contract worth 30% of it posts", (_sec(1, "1.01") or {}).get("pct") == 30),
     ("same contract at a giant company does not", _sec(1, "1.01", cap=1e12) is None),
     ("unwatched loan paperwork does not", _sec(1, "1.01", _loan) is None),
-    ("holding's executive change posts", "executive" in (_sec(2, "5.02") or {}).get("what", "")),
+    ("holding's CFO leaving posts", "executive" in (_sec(2, "5.02", "Item 5.02 Departure of Directors. On December 22 the Chief Financial Officer notified the company she will resign in March. Item 9.01") or {}).get("what", "")),
     ("earnings-only 8-K is left to the earnings check", _sec(2, "2.02") is None),
     ("share sale on a watched name posts, as an ATM", "ATM" in (_sec(3, "1.01", "Common Stock up to $400 million at-the-market offering", form="424B5") or {}).get("what", "")),
     ("bond sale is not called a share sale", _sec(3, "1.01", "5.25% Senior Notes due 2036 common stock", form="424B5") is None),
@@ -219,6 +219,22 @@ _b = lambda a, b, c: [(_d0 - 5 * 86400, a), (_d0 - 86400, b), (_d0, c)]
 _tr = {r["name"]: r for r in n.theme_rows({"USAR": _b(4.5, 5.56, 6.6), "MP": _b(32.5, 40.84, 44.0), "CRML": _b(2.1, 2.5, 3.39), "NVDA": _b(130, 134.9, 135.9)}, None, _d0)}
 n.CIK2T[9] = "NUAI"
 _nu = n.classify("NUAI Stock Rallies After New Era Energy Signs $5.2B AI Data Center Lease - Tenant Is 'Likely Anthropic,' Says Analyst", "", "https://news.google.com")
+_g2 = "https://news.google.com/rss"
+_tk = lambda x: n.headline_ticks(x)
+_sc = lambda x: n.is_scoop(n.classify(x, "", _g2) or dict(title="", kind=""), 1)
+_t0 = 1000000
+_m = lambda a, b: [(_t0 - 60 * k, a) for k in range(12, 1, -1)] + [(_t0 - 60, b), (_t0, b)]
+_deal = "Item 5.02 Departure of Directors. The Compensation Committee approved a performance award. The Chief Executive Officer may retire. Item 9.01"
+_quit = "Item 5.02 Departure of Directors. On December 22 the Chief Financial Officer notified the company she will resign in March. Item 9.01"
+CHECKS += [
+    ("truce headline reaches rare earths and chips", {"MP", "USAR", "CRML", "NVDA"} <= set(_tk("US-China trade truce extended to July 10, Bessent says - Reuters")[2])),
+    ("truce headline is posted as theme news", _sc("US, China agree to extend trade truce until July - Reuters")),
+    ("truce is a decision, a warning is not", bool(re.search(n.DECISIVE, "us and china extend trade truce")) and not re.search(n.DECISIVE, "trump warns china chip curbs could force trade war")),
+    ("Dec 23 3:50pm rare-earth collapse is caught", bool(n.drop_now(dict(MP=_m(43.8, 39.07), USAR=_m(6.66, 5.74), CRML=_m(3.42, 2.85), TMC=_m(2.15, 2.09)), _t0))),
+    ("a normal dip is not", not n.drop_now(dict(MP=_m(43.8, 43.0), USAR=_m(6.66, 6.5), CRML=_m(3.42, 3.3), TMC=_m(2.15, 2.12)), _t0)),
+    ("theme board says fading when the group is far below today's high", "Fading: 12%" in n.theme_stage(dict(day=2.2, week=20.6, off=-12.4), True)),
+    ("CFO leaving posts, pay package does not", bool(_sec(2, "5.02", _quit)) and not _sec(2, "5.02", _deal)),
+]
 CHECKS += [
     ("the stock the headline is about leads, not Anthropic", _nu["tick"][0] == "NUAI"),
     ("index tickers from a web page are not a description", n.gist("Arrow down S&P 500 7,315.81 -0.0% -2.26 Arrow up DJI 49,813.98 +0.1% +32.75 today and more.") == ""),

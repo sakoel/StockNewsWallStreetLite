@@ -80,13 +80,13 @@ RISK = (r"offering|at-the-market|dilut|going concern|guidance cut|lowers? (guida
         r"|collapse|explosion|fire at|outage|accident|halts? (work|construction)|paus(e|es|ed) (construction|work|development)")
 RUMOR = r"sources say|sources said|people familiar|according to (people|sources)|reportedly|\btalks\b|\bnears\b|nearing|is said to|exclusive[-:]|rumou?r|\bleak(s|ed)?\b|exploring a sale|weighs"
 SOFT = r"memorandum of understanding|\bmou\b|letter of intent|\bloi\b|collaborat|explore|pilot|permit"
-THEMES = (r"encryption (broken|cracked)|break(s|ing)? (rsa|encryption)|post-quantum|quantum.?safe|export (ban|control)|chip ban|rare earth"
+THEMES = (r"\btruce\b|trade war|(us|u\.s\.|trump|china).{0,30}trade (deal|pact|agreement)|encryption (broken|cracked)|break(s|ing)? (rsa|encryption)|post-quantum|quantum.?safe|export (ban|control)|chip ban|rare earth"
           r"|grid emergency|data center (moratorium|ban)|executive order|cyber ?attack|fda approv|breakthrough designation"
           r"|nuclear (license|approval)|nsa advisory|cisa"
           # Dec 8: health/pandemic, policy, macro catalysts
           r"|new (covid )?variant|variant of concern|outbreak|pandemic|public health emergency|who (alert|declares|warns)"
           r"|rescheduling|stablecoin|crypto (bill|law)|stimulus|ceasefire|peace (deal|talks)|faa certif|robotaxi|solid.state|takeover talks")
-JUNK = (r"\d+-year-old who|stock (still )?looks|looks (cheap|hard to call)|why retail investors|^what is |represents? .* in .*(acquisition|merger|sale)|law firm|key .*trends|highlights .*(trends|advancements)|here.s how much|"
+JUNK = (r"investors? alleges?|class action|- digg$|law news$|death cross|\d+-year-old who|stock (still )?looks|looks (cheap|hard to call)|why retail investors|^what is |represents? .* in .*(acquisition|merger|sale)|law firm|key .*trends|highlights .*(trends|advancements)|here.s how much|"
         r"eth holdings|btc holdings|bitcoin holdings|crypto holdings|tokens\b|funding round|series [a-f] |valuation of|cramer|remembers|recalls|looks back|motley|zacks|should you|here's what i think|is it a buy|stocks? to buy|smart money|reasons to|could make you|millionaire"
         r"|pelosi|would be worth|betting big|this \$|wall street pro|top pick|\d+% (gains|upside)|price prediction|class action|deadline alert|investors (with|who)|law firm|hagens berman|securities fraud|shareholder alert|\?$")
 TIER1 = r"sec\.gov|globenewswire|prnewswire|pr newswire|business ?wire|federalregister|nvidianews|\.gov"
@@ -736,7 +736,9 @@ LINKS = SECTORS + [
     ("weight-loss drugs", r"glp-1|obesity|weight.loss", "LLY NVO VKTX AMGN"),
     ("cannabis", r"cannabis|marijuana|rescheduling", "MSOS TLRY CGC"),
     ("rare earths", r"rare[ -]earths?|critical minerals?|antimony", "USAR MP CRML UAMY UUUU ALOY TMC NB AREC"),
+    ("US-China trade", r"\btruce\b|trade (war|deal|talks?|pact)|busan|(china|beijing|\bxi\b).{0,50}(tariff|trade|agreement|sanction|retaliat\w+|countermeasure)\w*|tariffs?\b.{0,30}(china|chinese)", "MP USAR CRML UUUU NVDA AMD AXTI COHR TSLA BABA PDD"),      # Dec 23: the truce extension hit rare earths in one minute and no topic matched it
     ("flying taxis / robotaxis", r"evtol|air tax\w+|robotax\w+", "JOBY ACHR TSLA PONY")]
+DECISIVE = r"\b(extend(s|ed)?|sign(s|ed)|veto(es|ed)?|agree[ds]?|bans?|banned|approve[ds]?|suspend(s|ed)?|halts?|halted|reject(s|ed)?|confirm(s|ed)?|launch(es|ed)? strikes?|cancel(s|led)?)\b"      # a decision, not talk about one
 MOVED = (r"\b(jump|surge|soar|rall(y|ie)|climb|spike|pop|rise|gain|leap|rocket|skyrocket|plunge|tumble|sink|slump|drop|fall|slide|crash|dive|slip|sank|fell|rose|plummet)(s|es|ed|d|ing)?\b"
          r"|\b(up|down) \d+(\.\d+)?%|why .*(stock|shares)|extends? (losses|gains)|hits? (a )?(new |record |all-time )*(high|low)")
 REASON = r"\b(after|as|on|amid|following|because|due to|over)\b"
@@ -1345,7 +1347,8 @@ def headline_watch(st, now):
 SPIKE_DAY, SPIKE_NOW = 5.0, 2.0         # moved at least this % today, and at least this % within the last 3-10 minutes
 SPIKE_VOL, SPIKE_USD = 8.0, 5e5         # trading at this many x its normal speed, and this many dollars per 10 minutes
 OWN_DAY, OWN_NOW, OWN_VOL = 3.0, 1.0, 3.0     # drops in stocks Sako owns: easier to trigger, big companies never trade at 8x speed (8x still needed before 10:00)
-SPIKE_PER_DAY, SPIKE_COINS_PER_DAY = 12, 4
+SPIKE_PER_DAY, SPIKE_COINS_PER_DAY = 24, 4
+SPIKE_MORNING = 12                      # at most this many before 11:00, so a busy open can't use up the whole day (Dec 23: the limit was gone at 10:19)
 SNAP_FILE = "snap.json"
 COINS = {"BTC": (3.0, "MSTR COIN IREN"), "ETH": (4.0, "BMNR COIN"), "SOL": (5.0, "COIN"), "XRP": (5.0, "COIN"),
          "ZEC": (7.0, "CYPH"), "XMR": (6.0, "")}            # % move inside one hour that triggers, and the stocks tied to it
@@ -1454,7 +1457,7 @@ def volume_spikes(st, now):
     n = spike_groups(st, {t: h for t, h in hits.items() if h["pct"] > 0}, now)
     for t, h in sorted(hits.items(), key=lambda x: (x[0] not in HOLDINGS, -x[1]["speed"])):
         key = t if h["pct"] > 0 else t + " down"        # a jump earlier today must not hide a drop later
-        if key in st["spiked"] or (st["spike_n"] >= SPIKE_PER_DAY and t not in HOLDINGS):
+        if key in st["spiked"] or (st["spike_n"] >= (SPIKE_MORNING if et.hour < 11 else SPIKE_PER_DAY) and t not in HOLDINGS):
             continue
         st["spiked"].append(key); st["spike_n"] += t not in HOLDINGS; n += 1
         news = own_headline(st, t, h["name"], now)
@@ -1486,7 +1489,7 @@ def spike_groups(st, hits, now):
         news = topic_headline(st, topic, now)
         if len(side) < 2 and not (news and side[0] not in HOLDINGS):
             continue
-        st["grp"][topic] = [now]; st["spiked"] += side; st["spike_n"] += 1; n += 1
+        st["grp"][topic] = [now]; st.setdefault("hot", {})[topic] = now; st["spiked"] += side; st["spike_n"] += 1; n += 1
         up = hits[side[0]]["pct"] > 0
         send(dict(ticks=side, title=news["title"] if news else f"{len(side)} {topic} stocks are spiking together", link=news["link"] if news else f"https://finance.yahoo.com/quote/{side[0]}",
                   summ=news.get("sum", "") if news else "", src="⚡ Volume spike", when=topic, tag="GROUP " + ("UP" if up else "DOWN"),
@@ -1494,6 +1497,39 @@ def spike_groups(st, hits, now):
                   extra=[("Spiking now", "\n".join(f"{'📈' if up else '📉'} **{t}** {hits[t]['pct']:+.1f}% (${hits[t]['px']:,.2f}), {hits[t]['speed']}x speed" for t in side)),
                          ("Same group, watch", ", ".join(t for t in names.split() if t not in side)[:200] or "none")], read=[], color=GREEN if up else RED))
     return n
+
+
+def drop_now(bars, now):
+    """bars: {ticker: [(time, price)] one-minute}. Returns {ticker: % over the last 10 minutes} if the group is falling together, else {}."""
+    mv = {}
+    for t, b in bars.items():
+        old = [p for x, p in b if now - 660 <= x <= now - 120]
+        if old and now - b[-1][0] < 420:
+            mv[t] = 100 * (b[-1][1] / max(old) - 1)
+    v = sorted(mv.values())
+    return mv if len(v) >= 3 and v[len(v) // 2] <= -3 and sum(x <= -5 for x in v) >= 2 else {}
+
+
+def theme_drops(st, now):
+    """Dec 23, 3:50pm: rare earths gave back the whole day in one minute on the truce news and nothing was posted. Only watches groups that ran today."""
+    hot = [k for k, v in st["hot"].items() if now - v < 10 * 3600]
+    et = dt.datetime.fromtimestamp(now, dt.timezone(dt.timedelta(hours=-5)))
+    if not hot or et.weekday() >= 5 or not (9, 40) <= (et.hour, et.minute) <= (19, 0):
+        return
+    import yfinance as yf
+    groups = {n: [t for t in k.split() if t not in COINSET] for n, _, k in LINKS if n in hot}
+    d = yf.download(sorted({t for g in groups.values() for t in g}), period="1d", interval="1m", prepost=True, progress=False, auto_adjust=False)["Close"]
+    for name, g in groups.items():
+        mv = drop_now({t: [(x.timestamp(), float(v)) for x, v in d[t].dropna().tail(20).items()] for t in g if t in d}, now)
+        if not mv or now - st["dropped"].get(name, 0) < 2 * 3600:
+            continue
+        st["dropped"][name] = now
+        hs = [h for h in st["hl"] if now - h["pub"] < 3600 and (name in h["topic"] or set(h["named"] + h["tied"]) & set(g))]
+        news = max(hs, key=lambda h: h["pub"], default=None)
+        low = sorted(mv.items(), key=lambda x: x[1])
+        send(dict(ticks=[t for t, _ in low[:6]], group=True, title=news["title"] if news else f"{name[:1].upper() + name[1:]} stocks are dropping fast together", link=news["link"] if news else f"https://finance.yahoo.com/quote/{low[0][0]}",
+                  summ=news.get("sum", "") if news else "", src="⚡ Sudden drop", when=name, tag="THEME REVERSING", plain="This group ran up earlier and is now falling together within minutes. That usually means new news just hit." + ("" if news else " No headline found yet."),
+                  extra=[("Last 10 minutes", "\n".join(f"📉 **{t}** {m:+.1f}%" for t, m in low[:7]))], read=[], color=RED))
 
 
 def late_headlines(st, now):
@@ -1517,6 +1553,10 @@ def spike_watch(st, now):
                 st["want_t"] = now
         except Exception as e:
             print(part, "error", str(e)[:160])
+    try:
+        theme_drops(st, now)
+    except Exception as e:
+        print("theme drop error", str(e)[:160])
     if now - st.get("coin_t", 0) >= 110:
         st["coin_t"] = now
         try:
@@ -1613,7 +1653,10 @@ def sec_filing(e):
     order = sorted(items, key=lambda i: (i not in SEC_BIG, i not in ("3.02", "1.01"), i))
     for i in order:
         body = item_text(doc, i)
-        amt, money = biggest_money(body)
+        if i == "5.02" and not (re.search(r"resign|depart|terminat|step(ping|s|ped)? down|retire|successor|appointed .{0,60}(chief executive|chief financial)", body, re.I)
+                                and re.search(r"chief executive officer|chief financial officer|\bceo\b|\bcfo\b", body, re.I)) or i == "5.02" and re.search(r"(performance|equity|option|stock|rsu) (award|grant)|grant date", body[:900], re.I):
+            continue                                  # pay packages and board seats: routine
+        amt, money = biggest_money(body) if i in ("1.01", "3.02", "2.01", "2.05", "2.06") else (0, "")
         cap = cap_of(t) if not mine or amt else 0
         pct = 100 * amt / cap if cap and amt else 0
         if not mine:
@@ -1929,7 +1972,8 @@ def theme_rows(bars, spy, now):
     for name, _, names in LINKS:
         mv = {t: m for t in dict.fromkeys(names.split()) if t not in COINSET and (m := moves(t))}
         if len(mv) >= 3:
-            rows.append(dict(name=name, day=mid([m[0] for m in mv.values()]), week=mid([m[1] for m in mv.values()]), mv=mv))
+            peak = [100 * (bars[t][-1][1] / max(p for x, p in bars[t] if dt.datetime.fromtimestamp(x, et).date() == today) - 1) for t in mv]
+            rows.append(dict(name=name, off=mid(peak), day=mid([m[0] for m in mv.values()]), week=mid([m[1] for m in mv.values()]), mv=mv))
     return rows
 
 
@@ -1938,6 +1982,8 @@ def theme_stage(row, fresh_news):
     d, w = row["day"], row["week"]
     if d <= -2:
         return "🔴 Falling"
+    if row.get("off", 0) <= -5:
+        return f"🔴 Fading: {-row['off']:.0f}% off today's high"
     if w >= 20:
         return "🟠 Late: already up a lot this week"
     if d >= 2 and w >= 8:
@@ -1959,6 +2005,9 @@ def theme_board(st, now):
     rows = theme_rows(bars, bars.get("SPY"), now)
     if not rows:
         return
+    for r in rows:
+        if r["day"] >= 4:
+            st["hot"][r["name"]] = now
     rows.sort(key=lambda r: -r["day"])
     pick = []
     for r in [r for r in rows if r["day"] >= 1.5][:8] + [r for r in rows[::-1] if r["day"] <= -1.5][:6]:
@@ -2033,7 +2082,7 @@ def main():
         st.update(day=today, count=0, night=0, news=0, orig=0, earned=[], moves=0, movers={}, vip={})
     if st.get("lab_day") != today:
         st.update(lab_day=today, coin_n=0, spike_n=0, spiked=[], want={}, ai_n=0, hl_n=0, hunt_n=0)
-    for k0, v0 in (("ai_hits", {}), ("gh", {}), ("hl", []), ("hl_done", {}), ("coins", {}), ("sec_q", []), ("earned", []), ("earn_wait", []), ("feed_ok", {}), ("feed_err", {}), ("orig", 0), ("coin_n", 0), ("spike_n", 0), ("spiked", []), ("want", {}), ("hl_n", 0), ("hunt_n", 0), ("hunted", {}), ("buzz", {}), ("lex", {}), ("looked", {}), ("night", 0), ("news", 0), ("moves", 0), ("vip", {})):
+    for k0, v0 in (("ai_hits", {}), ("gh", {}), ("hl", []), ("hl_done", {}), ("coins", {}), ("sec_q", []), ("hot", {}), ("dropped", {}), ("earned", []), ("earn_wait", []), ("feed_ok", {}), ("feed_err", {}), ("orig", 0), ("coin_n", 0), ("spike_n", 0), ("spiked", []), ("want", {}), ("hl_n", 0), ("hunt_n", 0), ("hunted", {}), ("buzz", {}), ("lex", {}), ("looked", {}), ("night", 0), ("news", 0), ("moves", 0), ("vip", {})):
         st.setdefault(k0, v0)
     st["posted"] = [p for p in st["posted"] if now - p["t"] < 24 * 3600]
     spike_watch(st, now)                           # first, before the feeds: speed matters most here
@@ -2125,13 +2174,15 @@ def main():
         if c["kind"] in ("THEME", "RUMOR") and not c["tick"]:
             topic = headline_ticks(c["title"])[1]
             st["topic_t"] = {x: v for x, v in st.get("topic_t", {}).items() if now - v < 12 * 3600}
-            if topic in st["topic_t"]:
+            if topic in st["topic_t"] and not (re.search(DECISIVE, c["title"].lower()) and now - st["topic_t"][topic] > 600):
                 continue
             if topic and is_scoop(c, n) and not already(w, k):
                 st["topic_t"][topic] = now
         if is_scoop(c, n) and not already(w, k):
             if now - c.get("pub", now) > 3 * 3600:
                 continue                                # old news that only just showed up in a feed
+            if c["kind"] == "DEAL" and c["tick"] and money_value(MONEY.search(c["money"])) and 0 < 100 * money_value(MONEY.search(c["money"])) / max(cap_of(t) or 1e15 for t in c["tick"][:1]) < 0.3 and c["tick"][0] in WATCH:
+                continue                                # e.g. a $400M order is 0.01% of Nvidia
             if c["kind"] == "DEAL" and c["tick"] and not any(t in WATCH for t in c["tick"]):
                 if re.search(LOAN, c["title"], re.I) or 0 < max(cap_of(t) for t in c["tick"][:3]) < HL_MIN_CAP:
                     continue                            # borrowing money is not a win; under $100M is too small
