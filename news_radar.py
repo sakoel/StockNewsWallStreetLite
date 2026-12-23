@@ -92,6 +92,7 @@ JUNK = (r"\d+-year-old who|stock (still )?looks|looks (cheap|hard to call)|why r
 TIER1 = r"sec\.gov|globenewswire|prnewswire|pr newswire|business ?wire|federalregister|nvidianews|\.gov"
 TIER2 = r"reuters|bloomberg|wall street journal|wsj|cnbc|financial times|\bft\b|the information|associated press|barron"
 MONEY = re.compile(r"\$\s?(\d+(?:\.\d+)?)\s?(billion|million|bn|mn|b|m)\b", re.I)
+STOCKWORD = re.compile(r"\b([A-Z]{3,5}) (?:[Ss]tock|[Ss]hares)\b")     # "NUAI Stock Rallies..."
 LISTED = re.compile(r"\((?:nasdaq|nyse|nyse american|otcqb|otcqx|tsx|tsxv|cboe)\s*:\s*([a-z.]{1,6})\)", re.I)
 STOP = set("the a an and or of to in on for with as at by from is are be its it this that after over into new says said "
            "report reports reportedly nears near deal deals stock stocks shares inc corp".split())
@@ -249,6 +250,8 @@ def classify(title, summary="", src=""):
     tick += [t for n, t in NAMES.items() if re.search(rf"\b{re.escape(n)}\b", text) and t not in tick]
     new = [m.upper() for m in LISTED.findall(raw) if m.upper() not in tick]
     new += [t for t in sec_ticks(title) if t not in tick and t not in new]   # Dec 21: title only (summaries caused false tags)
+    lead = [m for m in STOCKWORD.findall(title) if m in set(CIK2T.values())]
+    tick = lead + [t for t in tick if t not in lead]      # the stock the headline is about comes first
     money, giant, theme = MONEY.search(raw), re.search(GIANTS, text), re.search(THEMES, text)
     tick = [t for t in tick if not summary or t in sec_ticks(title) or re.search(rf"\b{re.escape(t)}\b", title, re.I) or any(v == t and re.search(rf"\b{re.escape(k)}\b", title.lower()) for k, v in NAMES.items())
             or re.search(rf"\(\w*:?\s?{re.escape(t)}\)", raw)]
@@ -746,6 +749,7 @@ def headline_ticks(title):
     named += [t for n, t in NAMES.items() if re.search(rf"\b{re.escape(n)}\b", low) and t not in named]
     named += [t for _, _, k in LINKS for t in k.split() if len(t) >= 4 and t not in named and re.search(rf"\b{t}\b", title)]
     named += [m.upper() for m in LISTED.findall(title) if m.upper() not in named]
+    named += [m for m in STOCKWORD.findall(title) if m in set(CIK2T.values()) and m not in named]
     named += [t for t in sec_ticks(title) if t not in named]
     named = [c for c, rx in COIN_NAMES.items() if re.search(rx, low)] + ([t for t in named if t != "ANT"] if ai_lab(title) else named)   # the lab is the source, not the trade
     found = sorted(((re.search(rx, low).start(), n, k.split()) for n, rx, k in LINKS if re.search(rx, low)), key=lambda x: x[0])
@@ -1786,7 +1790,7 @@ def source_check(st, now):
 
 
 # ------------------------- CARDS (Sako, Dec 22: "trend vision like alerts", but with a description of what is happening) -------------------------
-BOILER = r"forward.looking|subscribe|click here|sign up|cookie|all rights reserved|copyright|view (the )?original|safe harbor|media contact|learn more|newsletter|javascript|browser|advertis|read more|continue reading|disclos(es|ure)|get stock|stockstory|is it (too late|time)"
+BOILER = r"arrow (up|down)|s&p 500 [\d,.]+ [-+]?\d|dow jones [\d,.]+|(nasdaq|dji|russell 2000) [\d,.]+|forward.looking|subscribe|click here|sign up|cookie|all rights reserved|copyright|view (the )?original|safe harbor|media contact|learn more|newsletter|javascript|browser|advertis|read more|continue reading|disclos(es|ure)|get stock|stockstory|is it (too late|time)"
 
 
 def plain_text(x):
@@ -1940,7 +1944,7 @@ def theme_stage(row, fresh_news):
         return "🟢 Running"
     if d >= 1 and fresh_news:
         return "🟢 Early: fresh news, small move so far"
-    return "⚪ Moving, no clear news" if abs(d) >= 1.5 else "⚪ Quiet"
+    return ("⚪ Small move" if fresh_news else "⚪ Moving, no clear news") if abs(d) >= 1.5 else "⚪ Quiet"
 
 
 def theme_board(st, now):

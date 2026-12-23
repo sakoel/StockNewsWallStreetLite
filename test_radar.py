@@ -217,7 +217,11 @@ CHECKS += [
 _d0 = 1798038000                                                     # Dec 23 2026, 10:00 ET
 _b = lambda a, b, c: [(_d0 - 5 * 86400, a), (_d0 - 86400, b), (_d0, c)]
 _tr = {r["name"]: r for r in n.theme_rows({"USAR": _b(4.5, 5.56, 6.6), "MP": _b(32.5, 40.84, 44.0), "CRML": _b(2.1, 2.5, 3.39), "NVDA": _b(130, 134.9, 135.9)}, None, _d0)}
+n.CIK2T[9] = "NUAI"
+_nu = n.classify("NUAI Stock Rallies After New Era Energy Signs $5.2B AI Data Center Lease - Tenant Is 'Likely Anthropic,' Says Analyst", "", "https://news.google.com")
 CHECKS += [
+    ("the stock the headline is about leads, not Anthropic", _nu["tick"][0] == "NUAI"),
+    ("index tickers from a web page are not a description", n.gist("Arrow down S&P 500 7,315.81 -0.0% -2.26 Arrow up DJI 49,813.98 +0.1% +32.75 today and more.") == ""),
     ("theme board: rare earths up and marked late, one-stock themes left out", "rare earths" in _tr and "AI chips" not in _tr and n.theme_stage(_tr["rare earths"], True).startswith("🟠 Late")),
     ("theme with fresh news and a small move is early", n.theme_stage(dict(day=1.5, week=3), True).startswith("🟢 Early") and "Falling" in n.theme_stage(dict(day=-4, week=30), True)),
 ]
