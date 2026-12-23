@@ -1436,7 +1436,7 @@ def volume_spikes(st, now):
                                 q("gte", ["intradayprice", 1]), q("gt", ["dayvolume", 200000])]), sortField="percentchange", sortAsc=op == "lt", size=250)
         quotes += [x for x in r["quotes"] if x["symbol"].isalpha()
                    and dt.datetime.fromtimestamp(x.get("regularMarketTime") or 0, et.tzinfo).date() == et.date()]
-    hits = find_spikes(quotes, snap, now)
+    hits = {t: h for t, h in find_spikes(quotes, snap, now).items() if h["pct"] > 0}      # Sako, Dec 23: spikes UP only
     json.dump({t: v for t, v in snap.items() if now - v[-1][0] < 900}, open(SNAP_FILE, "w"))
     n = spike_groups(st, hits, now)
     for t, h in sorted(hits.items(), key=lambda x: (x[0] not in HOLDINGS, -x[1]["speed"])):
