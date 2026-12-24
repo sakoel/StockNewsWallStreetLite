@@ -31,7 +31,7 @@ for q in ('day_gainers', 'most_actives'):
         print('screen fail', q, e)
 cut = dt.date.today() - dt.timedelta(days=21)
 extra = {k: v for k, v in extra.items() if dt.date.fromisoformat(v) >= cut}
-tick = sorted(U | set(extra))
+tick = sorted(U | set(extra) | {'SPY'})
 AS_OF = os.environ.get('RETEST_AS_OF')  # testing only: pretend today is this date
 d = yf.download(tick, period='6mo', progress=False, auto_adjust=False)
 if AS_OF:
@@ -40,6 +40,8 @@ C, L, V, O = d['Close'], d['Low'], d['Volume'], d['Open']
 ret = C.pct_change() * 100
 avgv = V.rolling(20).mean().shift(1)
 n = len(C)
+# On a half-empty holiday market every stock looks "quiet", so volume is compared with how busy SPY is today (Dec 23: 17 false retests)
+mk = min(1.0, max(0.3, float(V['SPY'].iloc[-1] / avgv['SPY'].iloc[-1]))) if 'SPY' in V and avgv['SPY'].iloc[-1] > 0 else 1.0
 retest, failed, leg, live, new = [], [], [], [], []
 for t in tick:
     if t not in C or C[t].dropna().empty:
@@ -62,16 +64,19 @@ for t in tick:
                 leg.append(f'{t} +{(C[t].iloc[-1] / bc - 1) * 100:.0f}% vs {bd} breakout - 2nd leg, do not chase')
             break
         lo, cl, tv = L[t].iloc[-1], C[t].iloc[-1], V[t].iloc[-1]
-        near = lo <= bc * (1 + NEAR / 100)
+        near = lo <= bc                              # it really came back to the breakout price
         held = cl >= mid
-        dry = tv <= DRY * bv
+        dry = tv / mk <= DRY * bv and tv / mk <= a * 1.2     # quiet against the breakout day AND against a normal day
         sess = n - 1 - i
         if near and held and dry and sess >= 2:
-            retest.append(f'!! RETEST {t}: breakout {bd} close {bc:.2f} (+{r:.0f}%, {bv / a:.1f}x vol) · today low {lo:.2f} close {cl:.2f} · vol {tv / bv:.0%} of breakout · day {sess} · zone {mid:.2f}-{bc:.2f} · review on a close < {mid:.2f}')
+            retest.append((bv / a, f'!! RETEST {t}: breakout {bd} close {bc:.2f} (+{r:.0f}%, {bv / a:.1f}x vol) · today low {lo:.2f} close {cl:.2f} · vol {tv / bv:.0%} of breakout · day {sess} · zone {mid:.2f}-{bc:.2f} · review on a close < {mid:.2f}'))
         else:
             live.append(f'{t} {bd} {bc:.2f} (mid {mid:.2f}) now {cl:.2f} ({(cl / bc - 1) * 100:+.0f}%) d{sess}')
         break  # newest breakout per ticker only
 
+retest.sort(reverse=True)
+more = [x[1].split()[2].rstrip(':') for x in retest[5:]]
+retest = [x[1] for x in retest[:5]] + ([f'also back at their breakout price: {", ".join(more)}'] if more else [])      # strongest breakouts first
 # GAP FADE (avoid): today opened >= 5% above yesterday's close on 3x+ volume but gave back over half the gap by the close.
 fade = []
 for t in tick:

@@ -130,7 +130,7 @@ FEEDS = (["https://nvidianews.nvidia.com/releases.xml",
           # Dec 22: government sources, read directly
           "https://www.war.gov/DesktopModules/ArticleCS/RSS.ashx?ContentType=400&Site=945&max=10",         # Pentagon contracts, daily ~17:00 ET
           "https://www.fda.gov/about-fda/contact-fda/stay-informed/rss-feeds/press-releases/rss.xml",
-          "https://www.whitehouse.gov/news/feed/", "https://www.ftc.gov/feeds/press-release.xml",
+          "https://www.whitehouse.gov/news/feed/",
           "https://www.federalregister.gov/api/v1/documents.rss?conditions%5Bagencies%5D%5B%5D=industry-and-security-bureau",   # chip export rules
           # Dec 22: the Business Wire feed above never delivered a headline, so its topic feeds are read too (contracts, military, pharma, FDA)
           "https://feed.businesswire.com/rss/home/?rss=G1QFDERJXkJeGFNSXQ==", "https://feed.businesswire.com/rss/home/?rss=G1QFDERJXkJaF1tWXQ==",
@@ -739,6 +739,7 @@ LINKS = SECTORS + [
     ("US-China trade", r"\btruce\b|trade (war|deal|talks?|pact)|busan|(china|beijing|\bxi\b).{0,50}(tariff|trade|agreement|sanction|retaliat\w+|countermeasure)\w*|tariffs?\b.{0,30}(china|chinese)", "MP USAR CRML UUUU NVDA AMD AXTI COHR TSLA BABA PDD"),      # Dec 23: the truce extension hit rare earths in one minute and no topic matched it
     ("flying taxis / robotaxis", r"evtol|air tax\w+|robotax\w+", "JOBY ACHR TSLA PONY")]
 DECISIVE = r"\b(extend(s|ed)?|sign(s|ed)|veto(es|ed)?|agree[ds]?|bans?|banned|approve[ds]?|suspend(s|ed)?|halts?|halted|reject(s|ed)?|confirm(s|ed)?|launch(es|ed)? strikes?|cancel(s|led)?)\b"      # a decision, not talk about one
+LISTY = r"^(these|the|this|here|\d+)\b.{0,30}\b(\d+|stocks?|landlords?|reits?|etfs?|ways|reasons)\b|passive income|to buy (now|in 20)|price prediction|here.s (why|what)|\?$"      # advice articles, not news
 MOVED = (r"\b(jump|surge|soar|rall(y|ie)|climb|spike|pop|rise|gain|leap|rocket|skyrocket|plunge|tumble|sink|slump|drop|fall|slide|crash|dive|slip|sank|fell|rose|plummet)(s|es|ed|d|ing)?\b"
          r"|\b(up|down) \d+(\.\d+)?%|why .*(stock|shares)|extends? (losses|gains)|hits? (a )?(new |record |all-time )*(high|low)")
 REASON = r"\b(after|as|on|amid|following|because|due to|over)\b"
@@ -1471,9 +1472,17 @@ def volume_spikes(st, now):
 
 
 def topic_headline(st, topic, now):
-    """Freshest trusted headline of the last 14 hours that is about this topic, even if it does not name the stock."""
-    hs = [h for h in st["hl"] if topic in h["topic"] and now - h["pub"] < 14 * 3600 and not h["topic"].startswith("new topic")]
-    return max(hs, key=lambda h: (h["n"], -h["tier"], h["pub"]), default=None)
+    """The headline that best explains this group right now. A decision (truce extended, bill signed) beats talk, newer beats older, more sites beat fewer.
+    Dec 23: hours after the truce news the board still showed the morning's 'China weighs ban' story."""
+    names = next((set(k.split()) for n, _, k in LINKS if n == topic), set())
+    hs = []
+    for h in st["hl"]:
+        age = (now - h["pub"]) / 3600
+        related = topic in h["topic"] or (len(names & set(h["tied"])) >= 3 and re.search(DECISIVE, h["title"].lower()))
+        if not related or not 0 <= age < 14 or h["topic"].startswith("new topic") or re.search(LISTY, h["title"].lower()):
+            continue
+        hs.append((min(h["n"], 10) / 2 + (6 if re.search(DECISIVE, h["title"].lower()) else 0) + (3 if h["tier"] <= 2 else 0) - age, h["pub"], h))
+    return max(hs, key=lambda x: x[:2])[2] if hs else None
 
 
 def spike_groups(st, hits, now):
@@ -1815,7 +1824,7 @@ def ago(pub, now):
 
 SOURCES = [("SEC filings", r"type=8-K"), ("SEC share sales", r"424B5"), ("PR Newswire", r"prnewswire"), ("GlobeNewswire", r"www\.globenewswire"), ("Business Wire", r"feed\.businesswire"),
            ("Business Wire via Google", r"site%3Abusinesswire"), ("GlobeNewswire via Google", r"site%3Aglobenewswire"), ("CoinDesk via Google", r"site%3Acoindesk"), ("Nvidia newsroom", r"nvidianews"), ("Pentagon contracts", r"war\.gov"), ("FDA", r"fda\.gov"), ("White House", r"whitehouse"),
-           ("FTC", r"ftc\.gov"), ("Export rules (Federal Register)", r"federalregister"), ("Google News", r"news\.google.*topic"), ("Yahoo", r"feeds\.finance\.yahoo"), ("CNBC", r"cnbc"),
+           ("Export rules (Federal Register)", r"federalregister"), ("Google News", r"news\.google.*topic"), ("Yahoo", r"feeds\.finance\.yahoo"), ("CNBC", r"cnbc"),
            ("CoinDesk", r"www\.coindesk"), ("The Block", r"theblock"), ("Cointelegraph", r"cointelegraph"), ("Decrypt", r"decrypt"), ("Reddit", r"reddit")]
 
 

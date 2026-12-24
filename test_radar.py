@@ -235,6 +235,15 @@ CHECKS += [
     ("theme board says fading when the group is far below today's high", "Fading: 12%" in n.theme_stage(dict(day=2.2, week=20.6, off=-12.4), True)),
     ("CFO leaving posts, pay package does not", bool(_sec(2, "5.02", _quit)) and not _sec(2, "5.02", _deal)),
 ]
+_th = dict(hl=[])
+n.hl_note(_th, "China weighs total rare earth export ban in chip bill retaliation - Reuters", "a", 100000 - 12 * 3600, _g2, 100000)
+_th["hl"][0]["n"] = 28
+n.hl_note(_th, "US and China extend trade truce to July 10 - Reuters", "b", 100000 - 4 * 3600, _g2, 100000)
+n.hl_note(_th, "These 3 Data Center Landlords Are Turning the AI Boom Into Passive Income", "c", 100000 - 600, _g2, 100000)
+CHECKS += [
+    ("rare-earth board shows the truce, not the older ban story", "truce" in n.topic_headline(_th, "rare earths", 100000)["title"]),
+    ("advice article is not a theme's news", n.topic_headline(_th, "AI data centers", 100000) is None),
+]
 CHECKS += [
     ("the stock the headline is about leads, not Anthropic", _nu["tick"][0] == "NUAI"),
     ("index tickers from a web page are not a description", n.gist("Arrow down S&P 500 7,315.81 -0.0% -2.26 Arrow up DJI 49,813.98 +0.1% +32.75 today and more.") == ""),
