@@ -270,6 +270,19 @@ CHECKS += [
     ("old news, stock giving it back: dropped", not n.still_moving("USAR", 12, _bar(6.4, 6.2), _T)),
     ("card says NEW on top", n.eli5_scoop(dict(n.classify(_pol[0], "", _g2)), 1, "x")["fresh"].startswith("🆕")),
 ]
+def _path(moves):
+    v = [100.0]
+    for m in moves: v.append(v[-1] * (1 + m / 100))
+    return v
+_up = [4 if i % 3 == 0 else 0 for i in range(60)]
+_cl = dict(SPY=_path([0] * 60), MP=_path(_up), USAR=_path(_up), CRML=_path(_up), UUUU=_path(_up), TMC=_path([0] * 60))
+_fr = n.follow_rates(_cl)["rare earths"]
+_row = dict(name="rare earths", day=4, week=20, mv=dict(MP=(4, 20), USAR=(5, 23), UUUU=(0.2, 2), TMC=(0, 1)))
+CHECKS += [
+    ("follow rate: a stock that always follows is 100%, one that never does is 0%", _fr["UUUU"][0] == 100 and _fr["TMC"][0] == 0),
+    ("hasn't moved: lists the usual follower, not the one that never follows", [x[0] for x in n.not_moved(_row, {"rare earths": _fr})] == ["UUUU"]),
+    ("no list when the theme itself is quiet", n.not_moved(dict(_row, day=0.5, week=3), {"rare earths": _fr}) == []),
+]
 CHECKS += [
     ("the stock the headline is about leads, not Anthropic", _nu["tick"][0] == "NUAI"),
     ("index tickers from a web page are not a description", n.gist("Arrow down S&P 500 7,315.81 -0.0% -2.26 Arrow up DJI 49,813.98 +0.1% +32.75 today and more.") == ""),

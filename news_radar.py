@@ -2124,6 +2124,42 @@ def theme_stage(row, fresh_news):
     return ("⚪ Small move" if fresh_news else "⚪ Moving, no clear news") if abs(d) >= 1.5 else "⚪ Quiet"
 
 
+def follow_rates(closes):
+    """closes: {ticker: [daily closes, oldest first, same dates]}. Per theme and stock: of the days the REST of the group rose 2%+ (vs SPY), how often this
+    stock rose 1%+ too. {theme: {ticker: [percent, days]}}"""
+    ret = lambda v: [100 * (b / a - 1) if a and b else None for a, b in zip(v, v[1:])]
+    spy = ret(closes["SPY"])
+    x = {t: [None if r is None or q is None else r - q for r, q in zip(ret(v), spy)] for t, v in closes.items()}
+    out = {}
+    for name, _, names in LINKS:
+        g = [t for t in dict.fromkeys(names.split()) if t in x]
+        if len(g) < 4:
+            continue
+        for t in g:
+            days = hit = 0
+            for i in range(len(spy)):
+                o = sorted(x[k][i] for k in g if k != t and x[k][i] is not None)
+                if x[t][i] is None or len(o) < 3 or o[len(o) // 2] < 2:
+                    continue
+                days += 1; hit += x[t][i] >= 1
+            if days >= 8:
+                out.setdefault(name, {})[t] = [round(100 * hit / days), days]
+    return out
+
+
+def not_moved(row, rates):
+    """Stocks in a running theme that barely moved, although they usually follow it. Info only: in a 3-year test (Dec 2026) such names
+    beat the market over the next 5 days only 47% of the time, so "hasn't moved yet" is NOT a reason to buy."""
+    if row["day"] < 2 and row["week"] < 8:
+        return []
+    out = []
+    for t, (d, w) in row["mv"].items():
+        f = rates.get(row["name"], {}).get(t)
+        if f and f[0] >= 65 and d < max(1, row["day"] / 3) and w < row["week"] / 3:
+            out.append((t, d, w, f[0]))
+    return sorted(out, key=lambda x: -x[3])[:4]
+
+
 def theme_board(st, now):
     """One message in #themes that rewrites itself every 10 minutes. A new one starts each trading day."""
     et = dt.datetime.fromtimestamp(now, dt.timezone(dt.timedelta(hours=-5)))
@@ -2134,6 +2170,14 @@ def theme_board(st, now):
     d = yf.download(names, period="5d", interval="60m", prepost=True, progress=False, auto_adjust=False)["Close"]
     bars = {t: [(x.timestamp(), float(v)) for x, v in d[t].dropna().items()] for t in names if t in d}
     rows = theme_rows(bars, bars.get("SPY"), now)
+    day0 = et.date().isoformat()
+    if st["rates"].get("day") != day0:                 # once a day: how each stock usually behaves when its group runs
+        try:
+            c = yf.download(names, period="6mo", interval="1d", progress=False, auto_adjust=True)["Close"]
+            c = c[c["SPY"].notna()]
+            st["rates"] = dict(day=day0, r=follow_rates({t: [None if v != v else float(v) for v in c[t]] for t in names if t in c}))
+        except Exception as e:
+            print("follow rates error", str(e)[:120])
     if not rows:
         return
     for r in rows:
@@ -2149,6 +2193,9 @@ def theme_board(st, now):
         news = topic_headline(st, r["name"], now)
         best = sorted(r["mv"].items(), key=lambda x: -x[1][0] if r["day"] > 0 else x[1][0])[:4]
         text = f"{theme_stage(r, bool(news))}\nToday {r['day']:+.1f}%, 5 days {r['week']:+.1f}% (middle stock)\n" + " · ".join(f"**{t}** {m[0]:+.1f}%" for t, m in best)
+        quiet = not_moved(r, st["rates"].get("r", {})) if r["day"] > 0 else []
+        if quiet:
+            text += "\nHasn't moved: " + " · ".join(f"**{t}** {w:+.0f}% in 5 days (usually follows {f}% of the time)" for t, d_, w, f in quiet)
         if news:
             if news["title"] not in sums:
                 sums[news["title"]] = describe(dict(title=news["title"], link=news["link"], summ=news.get("sum", ""), ticks=[best[0][0]], group=True))[:200]
@@ -2214,7 +2261,7 @@ def main():
         st.update(day=today, count=0, night=0, news=0, orig=0, earned=[], moves=0, movers={}, vip={})
     if st.get("lab_day") != today:
         st.update(lab_day=today, coin_n=0, spike_n=0, spiked=[], want={}, ai_n=0, hl_n=0, hunt_n=0)
-    for k0, v0 in (("ai_hits", {}), ("gh", {}), ("hl", []), ("hl_done", {}), ("coins", {}), ("sec_q", []), ("story", []), ("own_day", {}), ("hot", {}), ("dropped", {}), ("earned", []), ("earn_wait", []), ("feed_ok", {}), ("feed_err", {}), ("orig", 0), ("coin_n", 0), ("spike_n", 0), ("spiked", []), ("want", {}), ("hl_n", 0), ("hunt_n", 0), ("hunted", {}), ("buzz", {}), ("lex", {}), ("looked", {}), ("night", 0), ("news", 0), ("moves", 0), ("vip", {})):
+    for k0, v0 in (("ai_hits", {}), ("gh", {}), ("hl", []), ("hl_done", {}), ("coins", {}), ("sec_q", []), ("rates", {}), ("story", []), ("own_day", {}), ("hot", {}), ("dropped", {}), ("earned", []), ("earn_wait", []), ("feed_ok", {}), ("feed_err", {}), ("orig", 0), ("coin_n", 0), ("spike_n", 0), ("spiked", []), ("want", {}), ("hl_n", 0), ("hunt_n", 0), ("hunted", {}), ("buzz", {}), ("lex", {}), ("looked", {}), ("night", 0), ("news", 0), ("moves", 0), ("vip", {})):
         st.setdefault(k0, v0)
     st["posted"] = [p for p in st["posted"] if now - p["t"] < 24 * 3600]
     spike_watch(st, now)                           # first, before the feeds: speed matters most here
