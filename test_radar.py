@@ -244,6 +244,16 @@ CHECKS += [
     ("rare-earth board shows the truce, not the older ban story", "truce" in n.topic_headline(_th, "rare earths", 100000)["title"]),
     ("advice article is not a theme's news", n.topic_headline(_th, "AI data centers", 100000) is None),
 ]
+_pol = ["Trump says he will sign bill restricting AI chip exports to China - NBC News", "Trump tells NBC News he'll sign AI chip export controls bill - NBC News",
+        "'I'm not going to do a veto': Trump to sign China chip bill - Reuters", "Trump Tells NBC He Will Soon Sign Chip Export Control Measure - Bloomberg.com", "US, China agree to extend trade truce until July - Reuters"]
+CHECKS += [
+    ("all five wordings of a government decision post at once", all(_sc(x) and n.classify(x, "", _g2).get("policy") for x in _pol)),
+    ("talk about a decision is not one", not n.policy_move("Trump warns China chip curbs could hurt stocks - Reuters") and not n.policy_move("What the China chip bill means for Nvidia - CNBC")),
+    ("a company's own deal with China in it stays a deal", not (n.classify("Nvidia signs $5 billion order with Saudi fund as China sales banned", "", "https://www.globenewswire.com") or {}).get("policy")),
+    ("the site's name is not part of the news", n.headline_ticks("OpenAI reveals seven unpublished internal models - Crypto Briefing")[1] == "" and n.outlet_off("Zcash ETF draws $20 million - Crypto News") == "Zcash ETF draws $20 million"),
+    ("Dutch press release ignored", n.foreign("Eightco Holdings belicht de snelle AI-ontwikkelingen van OpenAI, de toenemende wereldwijde acceptatie")),
+    ("English headlines are not foreign", not any(n.foreign(x) for x in _pol + ["De Beers and El Al sign deal", "Rare earth stocks fall as US, China extend truce"])),
+]
 CHECKS += [
     ("the stock the headline is about leads, not Anthropic", _nu["tick"][0] == "NUAI"),
     ("index tickers from a web page are not a description", n.gist("Arrow down S&P 500 7,315.81 -0.0% -2.26 Arrow up DJI 49,813.98 +0.1% +32.75 today and more.") == ""),

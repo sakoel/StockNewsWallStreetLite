@@ -90,14 +90,15 @@ JUNK = (r"investors? alleges?|class action|- digg$|law news$|death cross|\d+-yea
         r"eth holdings|btc holdings|bitcoin holdings|crypto holdings|tokens\b|funding round|series [a-f] |valuation of|cramer|remembers|recalls|looks back|motley|zacks|should you|here's what i think|is it a buy|stocks? to buy|smart money|reasons to|could make you|millionaire"
         r"|pelosi|would be worth|betting big|this \$|wall street pro|top pick|\d+% (gains|upside)|price prediction|class action|deadline alert|investors (with|who)|law firm|hagens berman|securities fraud|shareholder alert|\?$")
 TIER1 = r"sec\.gov|globenewswire|prnewswire|pr newswire|business ?wire|federalregister|nvidianews|\.gov"
-TIER2 = r"reuters|bloomberg|wall street journal|wsj|cnbc|financial times|\bft\b|the information|associated press|barron"
+TIER2 = r"\bnbc|cbs news|abc news|politico|axios|\bap news|new york times|washington post|\bcnn\b|nikkei|semafor|fox business|bbc|reuters|bloomberg|wall street journal|wsj|cnbc|financial times|\bft\b|the information|associated press|barron"
 MONEY = re.compile(r"\$\s?(\d+(?:\.\d+)?)\s?(billion|million|bn|mn|b|m)\b", re.I)
 STOCKWORD = re.compile(r"\b([A-Z]{3,5}) (?:[Ss]tock|[Ss]hares)\b")     # "NUAI Stock Rallies..."
 LISTED = re.compile(r"\((?:nasdaq|nyse|nyse american|otcqb|otcqx|tsx|tsxv|cboe)\s*:\s*([a-z.]{1,6})\)", re.I)
 STOP = set("the a an and or of to in on for with as at by from is are be its it this that after over into new says said "
            "report reports reportedly nears near deal deals stock stocks shares inc corp".split())
 
-GNEWS = ['"sources say" (acquisition OR merger OR deal OR stake)', '"people familiar" (Nvidia OR OpenAI OR Anthropic OR Microsoft OR Amazon OR Google OR Meta)',
+GNEWS = ['(Trump OR "White House" OR Bessent) (sign OR veto OR ban OR tariff OR truce OR approves) (chip OR China OR crypto OR drug OR oil OR nuclear)',
+         '"sources say" (acquisition OR merger OR deal OR stake)', '"people familiar" (Nvidia OR OpenAI OR Anthropic OR Microsoft OR Amazon OR Google OR Meta)',
          '"in talks" (AI OR chips OR "data center" OR nuclear OR satellite)', 'exclusive Reuters technology', 'Bloomberg "is said to"',
          'post-quantum OR "quantum-safe" OR "encryption broken"', 'NSA OR CISA advisory', 'Pentagon contract award AI OR space OR drone',
          'DOE OR NRC nuclear award OR approval', '"added to S&P 500" OR "join the S&P 500" OR "Nasdaq-100"', 'export ban chips China',
@@ -235,7 +236,9 @@ def money_value(m):
 
 def foreign(title):
     """Translated press releases (Dutch, German, French, Spanish, Italian, Nordic) repeat an English one."""
-    return len(re.findall(r"\b(kondigt|kündigt|aan|met|een|het|voor|und|mit|der|die|das|für|auf|avec|pour|annonce|dans|sur|les|des|anuncia|para|con|los|las|della|presenta|per|och|för|med|og)\b", title.lower())) >= 2
+    low = title.lower()
+    strong = len(re.findall(r"\b(kondigt|kündigt|aan|met|een|het|voor|und|mit|der|die|das|für|auf|avec|pour|annonce|dans|sur|les|des|anuncia|para|con|los|las|della|presenta|per|och|för|med|og)\b", title.lower()))
+    return strong >= 2 or strong + len(re.findall(r"\b(de|van|en|el|di|du|la|le|que|del|zu|den|wereldwijde)\b", low)) >= 3
 
 
 # ------------------------------------ classify one headline ------------------------------------
@@ -250,9 +253,10 @@ def classify(title, summary="", src=""):
     tick += [t for n, t in NAMES.items() if re.search(rf"\b{re.escape(n)}\b", text) and t not in tick]
     new = [m.upper() for m in LISTED.findall(raw) if m.upper() not in tick]
     new += [t for t in sec_ticks(title) if t not in tick and t not in new]   # Dec 21: title only (summaries caused false tags)
+    policy = policy_move(title)
     lead = [m for m in STOCKWORD.findall(title) if m in set(CIK2T.values())]
     tick = lead + [t for t in tick if t not in lead]      # the stock the headline is about comes first
-    money, giant, theme = MONEY.search(raw), re.search(GIANTS, text), re.search(THEMES, text)
+    money, giant, theme = MONEY.search(raw), re.search(GIANTS, text), re.search(THEMES, text) or (re.search(DECISIVE, title.lower()) if policy else None)
     tick = [t for t in tick if not summary or t in sec_ticks(title) or re.search(rf"\b{re.escape(t)}\b", title, re.I) or any(v == t and re.search(rf"\b{re.escape(k)}\b", title.lower()) for k, v in NAMES.items())
             or re.search(rf"\(\w*:?\s?{re.escape(t)}\)", raw)]
     deal, risk, rumor, soft = (re.search(x, title.lower()) for x in (DEAL, RISK, RUMOR, SOFT))
@@ -261,6 +265,8 @@ def classify(title, summary="", src=""):
     big = money_value(money) >= 5e7
     if new and (deal or rumor) and not risk and (giant or theme or tier == 1 or big or tick):
         tick += [t for t in new[:3]]          # Dec 19: unknown company tied to a big partner/theme, a wire release, $50M+, or a watched name
+    if policy and not deal_company(title, tick):
+        return dict(title=title, tick=[], kind="THEME", stage=3, tier=tier, money="", big=False, soft=False, src=source_label(srcl), giant="", theme=headline_ticks(title)[1], policy=True)
     if not (tick or giant or theme):
         return None
     if theme and not tick and not re.search(r"stablecoin|crypto (bill|law)", theme.group(0)) and \
@@ -276,6 +282,14 @@ def classify(title, summary="", src=""):
                 big=money_value(money) >= 1e8 and bool(re.search(r"\bannounc|enters? into|\bsigns?\b|agree", text))
                 and not re.search(r"grant|donat|pledge|scholarship|philanthrop|charit", text),
                 soft=bool(soft), src=source_label(srcl), giant=giant.group(0) if giant else "", theme=theme.group(0) if theme else "")
+
+
+def deal_company(title, tick):
+    """True when the headline is about one company's own business (Nvidia signs an order), not a government decision."""
+    low = outlet_off(title).lower()
+    first = min([low.find(k) for k, v in NAMES.items() if v in tick and k in low] or [999])
+    m = re.search(POLICY, low)
+    return bool(tick) and first < (m.start() if m else 999)
 
 
 def source_label(where):
@@ -302,13 +316,15 @@ FLUFF = (r"charit|youth|communit|donat|nonprofit|scholarship|sponsor|recogni[sz]
 def is_scoop(c, n_sources):
     """Credible early story worth posting before the stock moves."""
     low = c["title"].lower()
-    if re.search(r"why .*(stock|shares)|trading (up|down) today", low):
+    if re.search(r"why .*(stock|shares)|trading (up|down) today|\bstock (just )?(added|gained|lost|erased)\b", low):
         return False                                    # a rewrite of a price move, not a deal
     if c.get("src") == "📄 Press release" and c["kind"] in ("DEAL", "THEME") and (re.search(FLUFF, low) or not (re.search(DEAL, low) or c["tick"])):
         return False
     credible = c["tier"] <= 2 or n_sources >= 3
     if c["kind"] == "RUMOR":
         return credible and bool(c["tick"] or c["giant"] or c["theme"])
+    if c.get("policy"):
+        return credible or n_sources >= 2
     if c["kind"] == "THEME":
         # Dec 22: with no stock named, it must come from a real outlet (not a press release) and touch a topic we can trade
         return credible and bool(c["tick"] or ((c["tier"] == 2 or c.get("src") == "🏛️ Government" or n_sources >= 3) and headline_ticks(c["title"])[2]))
@@ -349,7 +365,9 @@ def eli5_scoop(c, n, link):
     plain = PLAIN[k].format(m=f" worth **{m}**" if m else "", th=c["theme"] or c["giant"] or "a trend")
     if c.get("pct"):
         why += f"; the money is about {c['pct']:.0f}% of what the company is worth"
-    return dict(ticks=c["tick"] or headline_ticks(c["title"])[2][:9], group=not c["tick"], title=c["title"], link=link, summ=c.get("sum", ""), src=c.get("src", "📰 News"),
+    if c.get("policy"):
+        plain, why = f"A government decision that touches **{c['theme']}** stocks. These can move within minutes, in either direction.", f"{n} source{'s' if n > 1 else ''}"
+    return dict(policy=bool(c.get("policy")), ticks=c["tick"] or headline_ticks(c["title"])[2][:9], group=not c["tick"], title=c["title"], link=link, summ=c.get("sum", ""), src=c.get("src", "📰 News"),
                 when=c.get("when", ""), tag=k, plain=plain, read=[STARS[stars] if k != "RISK" else "⚠️ Warning", why[:1].upper() + why[1:]],
                 color={"DEAL": GREEN, "RISK": RED, "RUMOR": ORANGE, "THEME": PURPLE}[k])
 
@@ -592,7 +610,7 @@ def fresh(e, now, hours=3):
 
 def note_ai(st, title, link, srcl, now):
     """Remember AI-lab and coin headlines; the posting decision is made once per run in ai_alerts()."""
-    hit = ai_lab(title)
+    hit = ai_lab(outlet_off(title))
     if hit:
         src = title.rsplit(" - ", 1)[1].lower() if " - " in title else re.sub(r"https?://(www\.)?([^/]+).*", r"\2", srcl)
         h = st["ai_hits"].setdefault(hit[0], dict(t=now, title=title, link=link, src=[], ticks=hit[1], done=False))
@@ -738,7 +756,25 @@ LINKS = SECTORS + [
     ("rare earths", r"rare[ -]earths?|critical minerals?|antimony", "USAR MP CRML UAMY UUUU ALOY TMC NB AREC"),
     ("US-China trade", r"\btruce\b|trade (war|deal|talks?|pact)|busan|(china|beijing|\bxi\b).{0,50}(tariff|trade|agreement|sanction|retaliat\w+|countermeasure)\w*|tariffs?\b.{0,30}(china|chinese)", "MP USAR CRML UUUU NVDA AMD AXTI COHR TSLA BABA PDD"),      # Dec 23: the truce extension hit rare earths in one minute and no topic matched it
     ("flying taxis / robotaxis", r"evtol|air tax\w+|robotax\w+", "JOBY ACHR TSLA PONY")]
-DECISIVE = r"\b(extend(s|ed)?|sign(s|ed)|veto(es|ed)?|agree[ds]?|bans?|banned|approve[ds]?|suspend(s|ed)?|halts?|halted|reject(s|ed)?|confirm(s|ed)?|launch(es|ed)? strikes?|cancel(s|led)?)\b"      # a decision, not talk about one
+DECISIVE = (r"\b(extend(s|ed)?|(will|to|he.ll|she.ll|soon|going to|plans to) (soon )?(sign|veto)|sign(s|ed)|veto(es|ed)?|agree[ds]?|bans|banned|approve[ds]?|suspend(s|ed)?|halts?|halted|reject(s|ed)?|confirm(s|ed)?|launch(es|ed)? strikes?|cancel(s|led)?"
+            r"|(not|won.t|no) .{0,12}veto|backs? down|lift(s|ed)?|impose[ds]?|block(s|ed)?|order(s|ed) .{0,30}(ban|halt|review))\b")      # a decision, not talk about one
+POLICY = r"\btrump\b|white house|congress|senate|\bhouse\b|commerce (dep|sec)\w*|treasury|bessent|lutnick|beijing|\bchina\b|supreme court|\bfed\b|\bfda\b|\bdea\b|pentagon|\beu\b|\bopec\b"
+
+
+def outlet_off(title):
+    """Headline without the site's name at the end ("... - Crypto Briefing" is not crypto news)."""
+    return re.sub(r"\s+[-|–]\s+[^-|–]{2,45}$", "", title)
+
+
+HOLDINGS_SET = set(HOLDINGS)
+
+
+def policy_move(title):
+    """A government decision about something tradable, e.g. "Trump says he will sign bill restricting AI chip exports" (Dec 24: 2h23m late)."""
+    low = outlet_off(title).lower()
+    if re.search(r"\b(weigh|consider|mull|threaten|warn|urge|call|debate|expect|hope|push|seek)(s|es|ed|ing)?\b|\b(may|might|could|sources say|whether|if)\b|\?$|^(what|how|why)\b", low):
+        return False                                  # talk, not a decision
+    return bool(re.search(POLICY, low) and re.search(DECISIVE, low) and headline_ticks(title)[1])
 LISTY = r"^(these|the|this|here|\d+)\b.{0,30}\b(\d+|stocks?|landlords?|reits?|etfs?|ways|reasons)\b|passive income|to buy (now|in 20)|price prediction|here.s (why|what)|\?$"      # advice articles, not news
 MOVED = (r"\b(jump|surge|soar|rall(y|ie)|climb|spike|pop|rise|gain|leap|rocket|skyrocket|plunge|tumble|sink|slump|drop|fall|slide|crash|dive|slip|sank|fell|rose|plummet)(s|es|ed|d|ing)?\b"
          r"|\b(up|down) \d+(\.\d+)?%|why .*(stock|shares)|extends? (losses|gains)|hits? (a )?(new |record |all-time )*(high|low)")
@@ -747,6 +783,7 @@ REASON = r"\b(after|as|on|amid|following|because|due to|over)\b"
 
 def headline_ticks(title):
     """(names in the headline, topic, names tied to the topic)."""
+    title = outlet_off(title)
     low = title.lower()
     named = [t for t in WATCH if (t not in AMBIG and len(t) > 2 and re.search(rf"\b{t}\b", title)) or re.search(rf"\${t}\b|\(\w*:?\s?{t}\)", title)]
     named += [t for n, t in NAMES.items() if re.search(rf"\b{re.escape(n)}\b", low) and t not in named]
@@ -1297,6 +1334,7 @@ def headline_watch(st, now):
             bars[t] = [(x.timestamp(), float(v)) for x, v in zip(c.index, c)]
             old = [float(v) for x, v in zip(loc, c) if x.date() < today and (t in COINSET or (x.hour, x.minute) < (16, 0))]
             prev[t] = old[-1] if old else None
+    late_own = lambda: own_moves(st, now, bars, prev)
     ready = []
     for h in st["hl"]:
         mv = {t: move_since(bars.get(t, []), h["pub"], prev.get(t), h["moved"], now) for t in h["named"] + h["tied"]}
@@ -1309,8 +1347,16 @@ def headline_watch(st, now):
     for h, lead, rest, mv in ready:
         # a name already explained is skipped until it moves 5 more points or flips
         lead = [t for t in lead if t not in st["hl_done"] or (mv[t] > 0) != (st["hl_done"][t][1] > 0) or abs(mv[t]) >= abs(st["hl_done"][t][1]) + 5]
+        lead = [t for t in lead if t in HOLDINGS or t in COINSET or abs(mv[t]) >= 5]       # Dec 24: 3-4% moves with an unrelated headline were noise
+        lead = [t for t in lead if t not in st["hl_done"] or now - st["hl_done"][t][0] > 3600 and abs(mv[t] - st["hl_done"][t][1]) >= 10 or (mv[t] > 0) != (st["hl_done"][t][1] > 0)]
+        if not lead:
+            continue
         if not any(t in h["named"] for t in lead):     # only the topic matches: needs a trusted or widely shared story, and names not explained yet
             lead = [t for t in lead if t not in st["hl_done"]] if h["tier"] <= 2 or h["n"] >= 3 or h["topic"].startswith("new topic") else []
+            if not h["topic"].startswith("new topic"):
+                best = [topic_headline(st, x, now) for x in h["topic"].split(" + ")]
+                if len(lead) < 2 or h not in best:       # Dec 24: IREN was "explained" by a French data-center deal, AXTI's drop by a SpaceX order
+                    continue
         elif not any(t in WATCH or t in COINSET for t in lead) and max(abs(mv[t]) for t in lead) < 6:
             continue                                  # an unwatched stock needs a real move
         if h.get("shown") and lead and max(abs(mv[t]) for t in lead) < h["shown"] + 5:
@@ -1339,6 +1385,7 @@ def headline_watch(st, now):
         posted += 1; st["hunt_n"] += bool(lone); st["hl_n"] += not own and not lone
         for t in keep + rest:
             st["hl_done"][t] = [now, mv[t]]
+    late_own()
     return posted
 
 
@@ -1458,8 +1505,11 @@ def volume_spikes(st, now):
     n = spike_groups(st, {t: h for t, h in hits.items() if h["pct"] > 0}, now)
     for t, h in sorted(hits.items(), key=lambda x: (x[0] not in HOLDINGS, -x[1]["speed"])):
         key = t if h["pct"] > 0 else t + " down"        # a jump earlier today must not hide a drop later
+        if h["pct"] > 0 and t in st["hl_done"] and now - st["hl_done"][t][0] < 3600:
+            st["spiked"].append(key); continue      # its card just went out (Xerox got 5 in 25 minutes)
         if key in st["spiked"] or (st["spike_n"] >= (SPIKE_MORNING if et.hour < 11 else SPIKE_PER_DAY) and t not in HOLDINGS):
             continue
+        st["hl_done"][t] = [now, h["pct"]]
         st["spiked"].append(key); st["spike_n"] += t not in HOLDINGS; n += 1
         news = own_headline(st, t, h["name"], now)
         if not news:
@@ -1517,6 +1567,23 @@ def drop_now(bars, now):
             mv[t] = 100 * (b[-1][1] / max(old) - 1)
     v = sorted(mv.values())
     return mv if len(v) >= 3 and v[len(v) // 2] <= -3 and sum(x <= -5 for x in v) >= 2 else {}
+
+
+def own_moves(st, now, bars, prev):
+    """His own stocks moving 6%+: one card a day each, with its own headline or none."""
+    day = dt.datetime.fromtimestamp(now, dt.timezone(dt.timedelta(hours=-5))).date().isoformat()
+    for t in HOLDINGS:
+        b = bars.get(t) or []
+        if not b or not prev.get(t) or now - b[-1][0] > 1200 or st["own_day"].get(t) == day or t in st["hl_done"] and now - st["hl_done"][t][0] < 12 * 3600:
+            continue
+        m = 100 * (b[-1][1] / prev[t] - 1)
+        if abs(m) < 6:
+            continue
+        st["own_day"][t] = day; st["hl_done"][t] = [now, m]
+        hs = [h for h in st["hl"] if t in h["named"] and now - h["pub"] < 14 * 3600]
+        h = max(hs, key=lambda h: (h["n"], h["pub"]), default=None)
+        send(dict(ticks=[t], title=h["title"] if h else f"{t} is {'up' if m > 0 else 'down'} {abs(m):.1f}% today, no clear headline", link=h["link"] if h else f"https://finance.yahoo.com/quote/{t}", summ=h.get("sum", "") if h else "",
+                  src="👜 Your stock", when="right now", tag="UP" if m > 0 else "DOWN", plain="" if h else "I found no news that names it. It may be moving with its group.", read=[f"{m:+.1f}% today"], color=GREEN if m > 0 else RED))
 
 
 def theme_drops(st, now):
@@ -2091,7 +2158,7 @@ def main():
         st.update(day=today, count=0, night=0, news=0, orig=0, earned=[], moves=0, movers={}, vip={})
     if st.get("lab_day") != today:
         st.update(lab_day=today, coin_n=0, spike_n=0, spiked=[], want={}, ai_n=0, hl_n=0, hunt_n=0)
-    for k0, v0 in (("ai_hits", {}), ("gh", {}), ("hl", []), ("hl_done", {}), ("coins", {}), ("sec_q", []), ("hot", {}), ("dropped", {}), ("earned", []), ("earn_wait", []), ("feed_ok", {}), ("feed_err", {}), ("orig", 0), ("coin_n", 0), ("spike_n", 0), ("spiked", []), ("want", {}), ("hl_n", 0), ("hunt_n", 0), ("hunted", {}), ("buzz", {}), ("lex", {}), ("looked", {}), ("night", 0), ("news", 0), ("moves", 0), ("vip", {})):
+    for k0, v0 in (("ai_hits", {}), ("gh", {}), ("hl", []), ("hl_done", {}), ("coins", {}), ("sec_q", []), ("own_day", {}), ("hot", {}), ("dropped", {}), ("earned", []), ("earn_wait", []), ("feed_ok", {}), ("feed_err", {}), ("orig", 0), ("coin_n", 0), ("spike_n", 0), ("spiked", []), ("want", {}), ("hl_n", 0), ("hunt_n", 0), ("hunted", {}), ("buzz", {}), ("lex", {}), ("looked", {}), ("night", 0), ("news", 0), ("moves", 0), ("vip", {})):
         st.setdefault(k0, v0)
     st["posted"] = [p for p in st["posted"] if now - p["t"] < 24 * 3600]
     spike_watch(st, now)                           # first, before the feeds: speed matters most here
@@ -2215,6 +2282,8 @@ def main():
     room = len(chosen)
     for _, text, story, t, side, kind in chosen:
         to = THEME_HOOK if isinstance(text, dict) and text.get("group") else ""     # news about a group of stocks goes to #themes
+        if to and text.get("policy") and set(text["ticks"]) & HOLDINGS_SET:
+            send(text)                                 # a government decision that touches his own stocks shows up in the main channel too
         send(text if isinstance(text, dict) else text + "\n_Unverified auto-alert. Research only._", to)
         if story:
             w, k, tick, title = story
