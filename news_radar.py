@@ -367,7 +367,7 @@ def eli5_scoop(c, n, link):
         why += f"; the money is about {c['pct']:.0f}% of what the company is worth"
     if c.get("policy"):
         plain, why = f"A government decision that touches **{c['theme']}** stocks. These can move within minutes, in either direction.", f"{n} source{'s' if n > 1 else ''}"
-    return dict(policy=bool(c.get("policy")), ticks=c["tick"] or headline_ticks(c["title"])[2][:9], group=not c["tick"], title=c["title"], link=link, summ=c.get("sum", ""), src=c.get("src", "📰 News"),
+    return dict(fresh="🆕 **NEW**", policy=bool(c.get("policy")), ticks=c["tick"] or headline_ticks(c["title"])[2][:9], group=not c["tick"], title=c["title"], link=link, summ=c.get("sum", ""), src=c.get("src", "📰 News"),
                 when=c.get("when", ""), tag=k, plain=plain, read=[STARS[stars] if k != "RISK" else "⚠️ Warning", why[:1].upper() + why[1:]],
                 color={"DEAL": GREEN, "RISK": RED, "RUMOR": ORANGE, "THEME": PURPLE}[k])
 
@@ -379,6 +379,50 @@ def words(t):
 def same_story(a, b, ka, kb):
     shared = len(a & b)
     return shared / max(1, min(len(a), len(b))) >= 0.5 or (ka == kb and shared >= 2)
+
+
+# ------------------------- NEW or STILL MOVING (Sako, Dec 25: "i wanna know what happened now, or happened hours ago but stocks still moving") -------------------------
+NEW_SECS = 3600                         # a story is new for one hour after it FIRST came out anywhere, not after the latest rewrite
+STILL_STOCK, STILL_OWN, STILL_COIN = 1.5, 1.0, 2.0     # older news counts only if the price moved this % the same way in the last hour
+
+
+def decision_key(title):
+    """Same government decision, any wording: ("AI chips", "will sign"). Actually signing it later is a different, new event."""
+    low = outlet_off(title).lower()
+    topic = headline_ticks(title)[1].split(" + ")[0]
+    if not topic or not policy_move(title):          # talk about a decision must not make the real one look old
+        return ""
+    for name, rx in (("signed", r"\bsigned\b|\bsigns\b|into law"), ("will sign", r"(will|to|he.ll|soon|going to|plans to|says).{0,25}\bsign\b|(not|won.t|no) .{0,12}veto|backs? down"), ("veto", r"\bveto"),
+                     ("extend", r"extend|extension"), ("ban", r"\bbans?\b|banned|block|halt|suspend"), ("approve", r"approv"), ("tariff", r"tariff|impose")):
+        if re.search(rx, low):
+            return f"{topic}|{name}"
+    return ""
+
+
+def first_out(st, title, pub, now):
+    """When this story first came out (earliest time seen on any site in the last 2 days). Remembers it."""
+    w, dk = words(outlet_off(title)), decision_key(title)
+    st["story"] = [x for x in st.get("story", []) if now - x["t"] < 48 * 3600][-1500:]
+    for x in st["story"]:
+        o = set(x["w"]); both = len(w & o)
+        if (dk and dk == x["d"]) or (both >= 3 and both >= 0.6 * min(len(w), len(o))):
+            x["t"] = min(x["t"], pub)
+            return x["t"]
+    st["story"].append(dict(w=sorted(w), d=dk, t=pub))
+    return pub
+
+
+def last_hour(bars, now):
+    """% move over the last 60 minutes, or None when the price is not updating."""
+    if not bars or now - bars[-1][0] > 1800:
+        return None
+    old = next((c for t, c in reversed(bars) if t <= now - 3600), None)
+    return 100 * (bars[-1][1] / old - 1) if old else None
+
+
+def still_moving(t, total, bars, now):
+    r = last_hour(bars, now)
+    return r is not None and (r > 0) == (total > 0) and abs(r) >= (STILL_COIN if t in COINSET else STILL_OWN if t in HOLDINGS else STILL_STOCK)
 
 
 # ------------------------------------------ prices ------------------------------------------
@@ -627,6 +671,8 @@ def ai_alerts(st, now, today):
         if h["done"] or not strong or st["ai_n"] >= AI_MAX_PER_DAY:
             continue
         h["done"] = True
+        if now - first_out(st, h["title"], h["t"], now) > NEW_SECS:
+            continue
         if any(t in st.get("hl_done", {}) for t in h["ticks"][:2]) or any(o is not h and o["done"] and len(words(o["title"]) & words(h["title"])) >= 3 for _, o in hits):
             continue                                  # same story was already posted
         st["ai_n"] += 1
@@ -841,7 +887,7 @@ def hl_note(st, title, link, pub, srcl, now, about=None, theme=None, summ=""):
                 h["pub"] = pub
             return
     st["hl"].append(dict(title=title[:220], src=src[:160], sum=summ[:1500], link=link, pub=pub, w=sorted(w), key=key, n=1, tier=tier, named=named, topic=topic, tied=tied,
-                         moved=bool(about or (not theme and re.search(MOVED, low))), hunt=bool(about), end=closed_until(pub) + 6 * 3600))
+                         first=first_out(st, title, pub, now), moved=bool(about or (not theme and re.search(MOVED, low))), hunt=bool(about), end=closed_until(pub) + 6 * 3600))
 
 
 def move_since(bars, pub, prev_close, moved, now):
@@ -1359,6 +1405,12 @@ def headline_watch(st, now):
                     continue
         elif not any(t in WATCH or t in COINSET for t in lead) and max(abs(mv[t]) for t in lead) < 6:
             continue                                  # an unwatched stock needs a real move
+        first = h.get("first", h["pub"])
+        if now - first > NEW_SECS:                    # older story: only names still moving on it right now
+            lead = [t for t in lead if still_moving(t, mv[t], bars.get(t, []), now)]
+            rest = [t for t in rest if still_moving(t, mv[t], bars.get(t, []), now)]
+            if not lead:
+                continue
         if h.get("shown") and lead and max(abs(mv[t]) for t in lead) < h["shown"] + 5:
             continue                                  # this headline already had its card
         if lead and now - h["pub"] > 3 * 3600 and max(abs(mv[t]) for t in lead) < 6 and not any(t in HOLDINGS for t in lead):
@@ -1380,7 +1432,10 @@ def headline_watch(st, now):
                 pass
         if not keep:
             continue
-        send(hl_card(h, keep, rest, mv, {t: b[-1][1] for t, b in bars.items() if b}, now))
+        card = hl_card(h, keep, rest, mv, {t: b[-1][1] for t, b in bars.items() if b}, now)
+        lh = last_hour(bars.get(keep[0], []), now)
+        card["fresh"] = "🆕 **NEW**" if now - first <= NEW_SECS else f"🔄 **STILL MOVING** · news first came out {ago(first, now).split(', ')[1]} · {keep[0]} {lh:+.1f}% in the last hour"
+        send(card)
         h["shown"] = max(abs(mv[t]) for t in keep)
         posted += 1; st["hunt_n"] += bool(lone); st["hl_n"] += not own and not lone
         for t in keep + rest:
@@ -1516,7 +1571,7 @@ def volume_spikes(st, now):
             st["want"][t] = [now, h["name"], h["pct"]]
         up = h["pct"] > 0
         send(dict(ticks=[t], title=news[0] if news else f"{h['name']}: no headline yet, I keep checking for an hour", link=news[1] if news else f"https://finance.yahoo.com/quote/{t}", summ="",
-                  src="⚡ Volume spike", when="right now", tag="UP" if up else "DOWN", plain="" if news else "Trading just exploded and no news explains it yet. The news may be on X, or there may be none.",
+                  fresh="🔥 **HAPPENING NOW**", src="⚡ Volume spike", when="right now", tag="UP" if up else "DOWN", plain="" if news else "Trading just exploded and no news explains it yet. The news may be on X, or there may be none.",
                   read=[f"{h['speed']}x its normal trading speed", f"{h['now']:+.1f}% in the last {h['mins']} minutes"], color=GREEN if up else RED))
     return n
 
@@ -1551,7 +1606,7 @@ def spike_groups(st, hits, now):
         st["grp"][topic] = [now]; st.setdefault("hot", {})[topic] = now; st["spiked"] += side; st["spike_n"] += 1; n += 1
         up = hits[side[0]]["pct"] > 0
         send(dict(ticks=side, title=news["title"] if news else f"{len(side)} {topic} stocks are spiking together", link=news["link"] if news else f"https://finance.yahoo.com/quote/{side[0]}",
-                  summ=news.get("sum", "") if news else "", src="⚡ Volume spike", when=topic, tag="GROUP " + ("UP" if up else "DOWN"),
+                  summ=news.get("sum", "") if news else "", fresh="🔥 **HAPPENING NOW**", src="⚡ Volume spike", when=topic, tag="GROUP " + ("UP" if up else "DOWN"),
                   plain="Likely reason: the headline above. It is about this group, not one company." if news else "Several stocks of the same kind jumping at once usually means one story. No headline found yet.",
                   extra=[("Spiking now", "\n".join(f"{'📈' if up else '📉'} **{t}** {hits[t]['pct']:+.1f}% (${hits[t]['px']:,.2f}), {hits[t]['speed']}x speed" for t in side)),
                          ("Same group, watch", ", ".join(t for t in names.split() if t not in side)[:200] or "none")], read=[], color=GREEN if up else RED))
@@ -1583,7 +1638,7 @@ def own_moves(st, now, bars, prev):
         hs = [h for h in st["hl"] if t in h["named"] and now - h["pub"] < 14 * 3600]
         h = max(hs, key=lambda h: (h["n"], h["pub"]), default=None)
         send(dict(ticks=[t], title=h["title"] if h else f"{t} is {'up' if m > 0 else 'down'} {abs(m):.1f}% today, no clear headline", link=h["link"] if h else f"https://finance.yahoo.com/quote/{t}", summ=h.get("sum", "") if h else "",
-                  src="👜 Your stock", when="right now", tag="UP" if m > 0 else "DOWN", plain="" if h else "I found no news that names it. It may be moving with its group.", read=[f"{m:+.1f}% today"], color=GREEN if m > 0 else RED))
+                  fresh="🔥 **HAPPENING NOW**", src="👜 Your stock", when="right now", tag="UP" if m > 0 else "DOWN", plain="" if h else "I found no news that names it. It may be moving with its group.", read=[f"{m:+.1f}% today"], color=GREEN if m > 0 else RED))
 
 
 def theme_drops(st, now):
@@ -1604,7 +1659,7 @@ def theme_drops(st, now):
         news = max(hs, key=lambda h: h["pub"], default=None)
         low = sorted(mv.items(), key=lambda x: x[1])
         send(dict(ticks=[t for t, _ in low[:6]], group=True, title=news["title"] if news else f"{name[:1].upper() + name[1:]} stocks are dropping fast together", link=news["link"] if news else f"https://finance.yahoo.com/quote/{low[0][0]}",
-                  summ=news.get("sum", "") if news else "", src="⚡ Sudden drop", when=name, tag="THEME REVERSING", plain="This group ran up earlier and is now falling together within minutes. That usually means new news just hit." + ("" if news else " No headline found yet."),
+                  summ=news.get("sum", "") if news else "", fresh="🔥 **HAPPENING NOW**", src="⚡ Sudden drop", when=name, tag="THEME REVERSING", plain="This group ran up earlier and is now falling together within minutes. That usually means new news just hit." + ("" if news else " No headline found yet."),
                   extra=[("Last 10 minutes", "\n".join(f"📉 **{t}** {m:+.1f}%" for t, m in low[:7]))], read=[], color=RED))
 
 
@@ -1757,7 +1812,7 @@ def sec_card(x, when, link):
     read = [x["what"][:1].upper() + x["what"][1:]]
     if x["money"]:
         read.append(f"Money: {x['money']}" + (f", about {x['pct']:.0f}% of what the company is worth" if x["pct"] >= 1 else ""))
-    return dict(ticks=[x["t"]], title=f"{x['name'][:70]} {x['what']}", link=link, summ=x["quote"], src="🏛️ SEC filing", when=when, tag="FILING", plain="", read=read,
+    return dict(ticks=[x["t"]], title=f"{x['name'][:70]} {x['what']}", link=link, summ=x["quote"], fresh="🆕 **NEW**", src="🏛️ SEC filing", when=when, tag="FILING", plain="", read=read,
                 color={"🟢": GREEN, "🔴": RED}.get(x["icon"], GREY))
 
 
@@ -2017,7 +2072,7 @@ def build_card(d):
         except Exception as e:
             print("facts error", ticks[0], str(e)[:80])
     title = re.sub(r"[\[\]]", "", d["title"])[:240]
-    body = f"### {'Watch: ' if d.get('group') else ''}{' ・ '.join(ticks[:9]) or 'Big picture'}\n**[{title}]({d['link']})**"
+    body = (d["fresh"] + "\n" if d.get("fresh") else "") + f"### {'Watch: ' if d.get('group') else ''}{' ・ '.join(ticks[:9]) or 'Big picture'}\n**[{title}]({d['link']})**"
     if what:
         body += f"\n\n**What's happening**\n{what}"
     if d.get("plain"):
@@ -2098,6 +2153,7 @@ def theme_board(st, now):
             if news["title"] not in sums:
                 sums[news["title"]] = describe(dict(title=news["title"], link=news["link"], summ=news.get("sum", ""), ticks=[best[0][0]], group=True))[:200]
             head = re.sub(r"[\[\]]", "", news["title"])[:140]
+            text += f"\n_{ago(news.get('first', news['pub']), now).split(', ')[1]}:_"
             text += f"\n[{head}]({news['link']})" if len(news["link"]) < 420 else "\n" + head
             text += f"\n{sums[news['title']]}" if sums[news["title"]] else ""
         else:
@@ -2158,7 +2214,7 @@ def main():
         st.update(day=today, count=0, night=0, news=0, orig=0, earned=[], moves=0, movers={}, vip={})
     if st.get("lab_day") != today:
         st.update(lab_day=today, coin_n=0, spike_n=0, spiked=[], want={}, ai_n=0, hl_n=0, hunt_n=0)
-    for k0, v0 in (("ai_hits", {}), ("gh", {}), ("hl", []), ("hl_done", {}), ("coins", {}), ("sec_q", []), ("own_day", {}), ("hot", {}), ("dropped", {}), ("earned", []), ("earn_wait", []), ("feed_ok", {}), ("feed_err", {}), ("orig", 0), ("coin_n", 0), ("spike_n", 0), ("spiked", []), ("want", {}), ("hl_n", 0), ("hunt_n", 0), ("hunted", {}), ("buzz", {}), ("lex", {}), ("looked", {}), ("night", 0), ("news", 0), ("moves", 0), ("vip", {})):
+    for k0, v0 in (("ai_hits", {}), ("gh", {}), ("hl", []), ("hl_done", {}), ("coins", {}), ("sec_q", []), ("story", []), ("own_day", {}), ("hot", {}), ("dropped", {}), ("earned", []), ("earn_wait", []), ("feed_ok", {}), ("feed_err", {}), ("orig", 0), ("coin_n", 0), ("spike_n", 0), ("spiked", []), ("want", {}), ("hl_n", 0), ("hunt_n", 0), ("hunted", {}), ("buzz", {}), ("lex", {}), ("looked", {}), ("night", 0), ("news", 0), ("moves", 0), ("vip", {})):
         st.setdefault(k0, v0)
     st["posted"] = [p for p in st["posted"] if now - p["t"] < 24 * 3600]
     spike_watch(st, now)                           # first, before the feeds: speed matters most here
@@ -2192,7 +2248,7 @@ def main():
             seen.add(key); seen_order.append(key)
             p0 = e.get("published_parsed") or e.get("updated_parsed")
             if official:                               # filings and contract lists are opened and read, not judged by their title
-                if fresh(e, now, 30 if "war.gov" in url else 3) and not first_run:
+                if fresh(e, now, 8 if "war.gov" in url else 1) and not first_run:
                     rank = 3 if "war.gov" in url else sec_worth(e.get("title", ""), e.get("summary", ""))
                     if rank:
                         st["sec_q"].append(dict(rank=rank, title=e.get("title", ""), link=e.get("link", ""), summary=e.get("summary", "")[:3000], pub=calendar.timegm(p0), src=url))
@@ -2206,6 +2262,7 @@ def main():
                 continue
             c["sum"] = e.get("summary", "")[:3000]
             c["pub"] = calendar.timegm(p0) if p0 else now
+            c["first"] = first_out(st, c["title"], c["pub"], now)
             c["when"] = ago(calendar.timegm(p0), now) if p0 else ""
             w, k = words(c["title"]), (c["tick"][0] if c["tick"] else c["theme"] or c["giant"], c["kind"])
             for s in stories:
@@ -2255,8 +2312,8 @@ def main():
             if topic and is_scoop(c, n) and not already(w, k):
                 st["topic_t"][topic] = now
         if is_scoop(c, n) and not already(w, k):
-            if now - c.get("pub", now) > 3 * 3600:
-                continue                                # old news that only just showed up in a feed
+            if now - c.get("first", now) > NEW_SECS:
+                continue                                # old news or a rewrite of it. If stocks still move on it, headline_watch() posts it as STILL MOVING
             if c["kind"] == "DEAL" and c["tick"] and money_value(MONEY.search(c["money"])) and 0 < 100 * money_value(MONEY.search(c["money"])) / max(cap_of(t) or 1e15 for t in c["tick"][:1]) < 0.3 and c["tick"][0] in WATCH:
                 continue                                # e.g. a $400M order is 0.01% of Nvidia
             if c["kind"] == "DEAL" and c["tick"] and not any(t in WATCH for t in c["tick"]):

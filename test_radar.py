@@ -175,7 +175,7 @@ CHECKS += [
     ("card says where it came from", _card["author"]["name"] == "📄 Press release · DEAL · 17:00 ET, 2 min ago"),
 ]
 n.NAME2T.update({"agenus": "AGEN", "viatris": "VTRS"}); _nm = lambda x: n.headline_ticks(x)[0]
-_st = dict(ai_hits={}, ai_n=0, hl_done={}, buzz={})
+_st = dict(story=[], ai_hits={}, ai_n=0, hl_done={}, buzz={})
 for _t in ("Zcash surges 25%, bitcoin edges higher after Anthropic publishes post-quantum research notes - The Block", "Bitcoin jumps about 6% after Anthropic posts Claude's post-quantum crypto notes - Reuters", "Bitcoin jumps after Anthropic publishes notes - CNBC"):
     n.note_ai(_st, _t, "l", "x", 1000); n.buzz_note(_st, _t, "x", 1000)
 CHECKS += [
@@ -253,6 +253,22 @@ CHECKS += [
     ("the site's name is not part of the news", n.headline_ticks("OpenAI reveals seven unpublished internal models - Crypto Briefing")[1] == "" and n.outlet_off("Zcash ETF draws $20 million - Crypto News") == "Zcash ETF draws $20 million"),
     ("Dutch press release ignored", n.foreign("Eightco Holdings belicht de snelle AI-ontwikkelingen van OpenAI, de toenemende wereldwijde acceptatie")),
     ("English headlines are not foreign", not any(n.foreign(x) for x in _pol + ["De Beers and El Al sign deal", "Rare earth stocks fall as US, China extend truce"])),
+]
+_so = dict(story=[]); _T = 1000000
+_f0 = n.first_out(_so, "Trump tells NBC News he'll sign AI chip export controls bill - NBC News", _T, _T)
+_f1 = n.first_out(_so, "Trump to sign bill restricting China's access to AI chips - ABC News & Headlines", _T + 9 * 3600, _T + 9 * 3600)
+_f2 = n.first_out(_so, "Trump signs AI chip export bill into law, China vows response - Reuters", _T + 20 * 3600, _T + 20 * 3600)
+_f3 = n.first_out(_so, "Ionis amends AstraZeneca deal for $575 million - Reuters", _T + 20 * 3600, _T + 20 * 3600)
+_bar = lambda a, b: [(_T - 3700, a), (_T - 1800, (a + b) / 2), (_T - 60, b)]
+CHECKS += [
+    ("the 9:53pm rewrite of the 12:38pm Trump story counts as old", _f1 == _T),
+    ("actually signing the bill is new", _f2 == _T + 20 * 3600),
+    ("talk first, decision later: the decision is new", n.first_out(dict(story=[]), "Trump could sign chip bill, sources say", 5, 10) == 5 and n.decision_key("Trump could sign chip export bill, sources say - Reuters") == ""),
+    ("an unrelated story is new", _f3 == _T + 20 * 3600),
+    ("old news, stock still climbing: still moving", n.still_moving("USAR", 12, _bar(6.0, 6.2), _T)),
+    ("old news, stock flat now: dropped", not n.still_moving("USAR", 12, _bar(6.18, 6.2), _T)),
+    ("old news, stock giving it back: dropped", not n.still_moving("USAR", 12, _bar(6.4, 6.2), _T)),
+    ("card says NEW on top", n.eli5_scoop(dict(n.classify(_pol[0], "", _g2)), 1, "x")["fresh"].startswith("🆕")),
 ]
 CHECKS += [
     ("the stock the headline is about leads, not Anthropic", _nu["tick"][0] == "NUAI"),
