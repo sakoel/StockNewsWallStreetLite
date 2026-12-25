@@ -1,4 +1,6 @@
 date,ticker,dir,move,volx,reason,wide,close,x1,x3,x5,x20,headline
-2026-12-23,AGLT,drop,-8.0,2.3,other,N,14.56,,,,,Agility Robotics (AGLT) Moves Digit Into Commercial Deployments Ahead Of SPAC Listing
-2026-12-23,ALM,pop,10.3,2.6,other,N,9.21,,,,,Almonty Industries surges as Sangdong mine hits steady-state
-2026-12-23,SA,pop,14.6,4.3,earnings,N,24.66,,,,,Seabridge Gold (TSX:SEA) Stock Could Look Expensive On Its Earnings Story
+2026-12-23,AGLT,drop,-8.0,2.3,other,N,14.56,22.0,,,,Agility Robotics (AGLT) Moves Digit Into Commercial Deployments Ahead Of SPAC Listing
+2026-12-23,ALM,pop,10.3,2.6,other,N,9.21,1.0,,,,Almonty Industries surges as Sangdong mine hits steady-state
+2026-12-23,SA,pop,14.6,4.3,earnings,N,24.66,-3.7,,,,Seabridge Gold (TSX:SEA) Stock Could Look Expensive On Its Earnings Story
+2026-12-24,AGLT,pop,22.7,4.2,other,N,17.83,,,,,Agility Robotics (AGLT) Moves Digit Into Commercial Deployments Ahead Of SPAC Listing
+2026-12-24,MAAS,pop,18.7,2.3,no news,N,24.25,,,,,
