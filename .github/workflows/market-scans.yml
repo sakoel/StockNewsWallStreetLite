@@ -17,7 +17,7 @@ concurrency:
 jobs:
   scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -34,6 +34,7 @@ jobs:
       - name: Run scans
         env:
           SCANS_WEBHOOK: ${{ secrets.SCANS_WEBHOOK }}
+          SETUPS_WEBHOOK: ${{ secrets.SETUPS_WEBHOOK }}
           PING_USER_ID: ${{ secrets.PING_USER_ID }}
         run: python scans/run_scans.py ${{ steps.m.outputs.mode }}
       - name: Save bottom-checklist history
@@ -44,6 +45,7 @@ jobs:
           git add scans/divergence_log.csv || true
           git add scans/retest_watch.csv || true
           git add scans/news_track.csv || true
+          git add scans/setups_log.csv scans/setups_state.json || true
           git commit -m "scan log" || echo "nothing to commit"
           git pull --rebase || true
           git push || true

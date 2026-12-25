@@ -38,3 +38,9 @@ if HOOK:
     chunks.append(cur)
     for ch in chunks:
         requests.post(HOOK, json={'content': ch[:2000], 'allowed_mentions': {'users': [PING] if PING else []}}, timeout=20)
+if mode == 'close':   # the setup radar posts its own card (Dec 25)
+    try:
+        r = subprocess.run([sys.executable, '-I', '-c', RUN, os.path.join(H, 'setups.py')], capture_output=True, text=True, timeout=600, cwd=H)
+        print(r.stdout[-3000:], r.stderr[-1500:] if r.returncode else '')
+    except Exception as e:
+        print('setups.py failed:', e)
