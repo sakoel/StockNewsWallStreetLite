@@ -17,7 +17,13 @@ sudo -u "$USER_NAME" "$PY" -m pip install -q --only-binary :all: yfinance scipy 
 if [ ! -f "$ENV" ]; then
   echo "Paste the Discord webhook URL for #auto-scans (Edit Channel > Integrations > Webhooks > Copy Webhook URL):"
   read -r HOOK < /dev/tty
+  case "$HOOK" in https://*discord*.com/api/webhooks/*) ;; *) echo "That is not a Discord webhook link. Run this again."; exit 1;; esac
   (umask 077; echo "SCANS_WEBHOOK=$HOOK" > "$ENV"); chown "$USER_NAME" "$ENV"
+fi
+if ! grep -q SETUPS_WEBHOOK "$ENV"; then
+  echo "Paste the webhook URL for #reports (the Setup Radar card), or press Enter to keep it in #auto-scans:"
+  read -r HOOK2 < /dev/tty
+  echo "SETUPS_WEBHOOK=$HOOK2" >> "$ENV"
 fi
 
 cat > /etc/systemd/system/market-scans@.service <<UNIT
@@ -30,7 +36,7 @@ User=$USER_NAME
 WorkingDirectory=$DIR
 EnvironmentFile=$ENV
 Nice=10
-TimeoutStartSec=1800
+TimeoutStartSec=5400
 Environment=PY=$PY
 ExecStart=/bin/bash $DIR/deploy/run_scan.sh %i
 UNIT

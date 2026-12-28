@@ -12,7 +12,7 @@ plan = {'midday': ['ignition.py', 'bottom.py'], 'preclose': ['od2.py', 'ignition
 parts, alerts = [], []
 for s in plan:
     try:
-        r = subprocess.run([sys.executable, '-I', '-c', RUN, os.path.join(H, s)], capture_output=True, text=True, timeout=280, cwd=H)
+        r = subprocess.run([sys.executable, '-I', '-c', RUN, os.path.join(H, s)], capture_output=True, text=True, timeout=600, cwd=H)
         txt = '\n'.join(l for l in (r.stdout or r.stderr).splitlines() if 'crumb' not in l.lower() and 'delisted' not in l.lower()
                         and 'Failed download' not in l and not l.startswith('[')).strip()
     except Exception as e:
@@ -40,7 +40,7 @@ if HOOK:
         requests.post(HOOK, json={'content': ch[:2000], 'allowed_mentions': {'users': [PING] if PING else []}}, timeout=20)
 if mode == 'close':   # the setup radar posts its own card (Dec 25)
     try:
-        r = subprocess.run([sys.executable, '-I', '-c', RUN, os.path.join(H, 'setups.py')], capture_output=True, text=True, timeout=600, cwd=H)
+        r = subprocess.run([sys.executable, '-I', '-c', RUN, os.path.join(H, 'setups.py')], capture_output=True, text=True, timeout=2400, cwd=H)
         print(r.stdout[-3000:], r.stderr[-1500:] if r.returncode else '')
     except Exception as e:
         print('setups.py failed:', e)
