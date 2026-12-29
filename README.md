@@ -26,3 +26,8 @@ The bot @mentions you only when an alert touches HOLDINGS.
 ## Files
 news_radar.py, test_radar.py, .github/workflows/news-radar.yml.
 Old seen.json / recent.json can be deleted; memory now lives in state.json (first run rebuilds it and posts nothing).
+
+## Event plays (Dec 29, 2026)
+- **EVENT PLAY**: a strike, sanction, coup or similar in a country, on 4+ sites including a major one and more than usual for that country. Two stages: STILL A RUMOR and IT HAPPENED. Lists the companies tied to the country and whether they already ran.
+- **BIG MOVE, NEW NAME**: a headline says a stock the radar does not know (Toronto, OTC) made a big move. Posts only if the move is 20%+ on $100k+ traded.
+- **Following a play**: flagged stocks are followed for 20 sessions. Posts at +50/100/200/400%, when 30% is given back, and a final result.

@@ -107,7 +107,11 @@ GNEWS = ['(Trump OR "White House" OR Bessent) (sign OR veto OR ban OR tariff OR 
          'Zcash OR "privacy coin" OR "bitcoin jumps" OR "bitcoin plunges"',
          'site:businesswire.com (NYSE OR Nasdaq) (agreement OR contract OR acquire OR order)',
          'site:globenewswire.com (NYSE OR Nasdaq) (agreement OR contract OR acquire OR approval)', 'site:coindesk.com',
-         'cyberattacks companies (WSJ OR Reuters OR Bloomberg OR CNBC)']   # Dec 22: the WSJ "printing records on paper" miss
+         'cyberattacks companies (WSJ OR Reuters OR Bloomberg OR CNBC)',
+         # Dec 29 (Cuba -> Sherritt +92%): world events while they are still talk, when they happen, and small stocks nobody lists
+         '("military action" OR "regime change" OR sanctions OR blockade OR nationalize) ("sources say" OR weighs OR threatens OR talks)',
+         '(US OR Trump) (strikes OR invades OR "lifts sanctions" OR ousted OR coup) (Reuters OR AP OR CNBC OR Bloomberg)',
+         'shares (double OR doubled OR soar OR skyrocket) after', '(TSX OR OTC OR TSXV) shares (surge OR soar OR jump) (miner OR oil OR company)']   # Dec 22: the WSJ "printing records on paper" miss
 # =============================================================================================
 
 WEBHOOK = os.environ.get("DISCORD_WEBHOOK", "")
@@ -596,6 +600,7 @@ def squeeze_watch(st, now, today):
         n = max((p["n"] for p in st["sq_log"]), default=0) + 1
         send(squeeze_text(t, q, squeeze_facts(t), exact, n, quick_headline(t)) + "\n_Unverified auto-alert. Research only._")
         st["sq_log"].append(dict(n=n, tick=t, day=today, t=now, px=q["px"], pct=q["pct"]))
+        track_play(st, t, q["px"], today, "short squeeze alert")
 
 
 def quick_headline(t):
@@ -785,6 +790,7 @@ HL_COIN = 4.0             # ...or a coin moves this much
 HL_SIDE = 2.0             # tied names are listed from this much
 HL_MIN_CAP = 1e8          # names off the watch list need at least this market cap (CYPH was $161M)
 HUNT_MOVE, HUNT_MIN_USD, HUNT_PER_DAY = 7.0, 5e6, 8   # any US stock moving this much on real money: go find ITS headline...
+HUNT_MIN_CAP, HUNT_MIN_PX = 5e7, 0.2   # Dec 29: Xerox ran +31% at $0.72 and was skipped by the old $1 and $100M floors. A headline is still required
 HUNT_POST = 10.0          # ...a stock nobody watches only posts from this much, and only if a fresh headline names it
 BUZZ_SOURCES = 5          # a word that is new to the radar and shows up on this many sites within 3 hours = possible new theme
 HL_PER_DAY = 15           # posts per day (headlines about your holdings do not count)
@@ -930,8 +936,8 @@ def hunt(st, now):
         return
     q, seen = yf.EquityQuery, []
     for op, v in (("gt", HUNT_MOVE), ("lt", -HUNT_MOVE)):
-        r = yf.screen(q("and", [q(op, ["percentchange", v]), q("eq", ["region", "us"]), q("gte", ["intradaymarketcap", HL_MIN_CAP]),
-                                q("gte", ["intradayprice", 1]), q("gt", ["dayvolume", 200000])]), sortField="percentchange", sortAsc=op == "lt", size=100)
+        r = yf.screen(q("and", [q(op, ["percentchange", v]), q("eq", ["region", "us"]), q("gte", ["intradaymarketcap", HUNT_MIN_CAP]),
+                                q("gte", ["intradayprice", HUNT_MIN_PX]), q("gt", ["dayvolume", 200000])]), sortField="percentchange", sortAsc=op == "lt", size=100)
         seen += [x for x in r["quotes"] if (x.get("regularMarketPrice") or 0) * (x.get("regularMarketVolume") or 0) >= HUNT_MIN_USD
                  and dt.datetime.fromtimestamp(x.get("regularMarketTime") or 0, et.tzinfo).date() == et.date() and x["symbol"].isalpha()]
     st["hunted"] = {t: v for t, v in st["hunted"].items() if now - v < 3600}
@@ -1426,7 +1432,7 @@ def headline_watch(st, now):
             if t in WATCH or t in COINSET or any(t in k.split() for _, _, k in LINKS):
                 keep.append(t); continue
             try:
-                if (yf.Ticker(t).fast_info["marketCap"] or 0) >= HL_MIN_CAP:
+                if (yf.Ticker(t).fast_info["marketCap"] or 0) >= (HUNT_MIN_CAP if h.get("hunt") else HL_MIN_CAP):
                     keep.append(t)
             except Exception:
                 pass
@@ -2091,6 +2097,277 @@ def build_card(d):
                 footer=dict(text="News Radar · unverified · research only"))
 
 
+# ------------------------- EVENT PLAYS (Sako, Dec 29: the US struck Cuba, Sherritt ran 92% and the radar said nothing) -------------------------
+# Three gaps closed: (1) a world event had no topic, so its headlines were thrown away; (2) only SEC-registered names were known, so Toronto and OTC stocks
+# did not exist; (3) nothing followed a stock after it was flagged (XRX: looked at near $1.07, doubled a week later without a word).
+EV_PER_DAY, EV_OUTLETS, BIG_PER_DAY = 3, 4, 3
+BIG_MOVE, BIG_MIN_USD = 20.0, 1e5          # a headline about a stock we don't know: only if it really moved this much, on this much traded money
+PLAY_UP, PLAY_BACK, PLAYS_PER_DAY = (50, 100, 200, 400), 30, 4       # follow-up posts: % since flagged, and % given back from the high
+COUNTRIES = {c: rf"\b({rx})\b" for c, rx in {
+    "Cuba": "cuban?s?|havana", "Venezuela": "venezuelan?s?|caracas", "Greenland": "greenland", "Panama": "panama", "Colombia": "colombian?s?", "Argentina": "argentin(a|e|ian)s?",
+    "Ukraine": "ukrain(e|ian)s?|kyiv", "Russia": "russian?s?|moscow|kremlin", "Iran": "iran(ian)?s?|tehran", "Iraq": "iraqi?s?|kurdistan", "Syria": "syrian?s?", "Lebanon": "lebanon|lebanese",
+    "Israel": "israelis?|israel", "Taiwan": "taiwan(ese)?", "North Korea": "north korean?s?|pyongyang", "Mexico": "mexic(o|an)s?", "Bolivia": "bolivian?s?", "Peru": "peru(vian)?s?", "Chile": "chilean?s?",
+    "Brazil": "brazil(ian)?s?", "Ecuador": "ecuador(ian|ean)?s?", "Nicaragua": "nicaraguan?s?", "Haiti": "haitian?s?|haiti", "Guyana": "guyan(a|ese)", "Congo": "congo(lese)?|\\bdrc", "Mali": "mali(an)?", "Niger": "niger",
+    "Guinea": "guinean?s?", "Burkina Faso": "burkina faso", "Ghana": "ghana(ian)?s?", "Nigeria": "nigerian?s?", "Libya": "libyan?s?", "Sudan": "sudan(ese)?", "Zimbabwe": "zimbabwean?s?", "Zambia": "zambian?s?",
+    "Mozambique": "mozambi(que|can)s?", "South Africa": "south african?s?", "Kazakhstan": "kazakh(stan)?s?", "Mongolia": "mongolian?s?", "Myanmar": "myanmar", "Indonesia": "indonesian?s?", "Philippines": "philippines?|filipino",
+    "Pakistan": "pakistani?s?", "Afghanistan": "afghan(istan)?s?", "Belarus": "belarus(ian)?s?", "Serbia": "serbian?s?", "Cyprus": "cypr(us|iot)s?", "Yemen": "yemeni?s?|houthis?"}.items()}
+EV_WORDS = r"military|air ?strikes?|strikes?|struck|bomb\w*|troops|invasion|invad\w+|regime|coup|blockade|sanction\w*|embargo|nationali[sz]\w+|expropriat\w+|ceasefire|peace deal|leaders?hip|exile|mines?\b|export ban|annex\w*|takeover|ultimatum|overthrow\w*|oust\w*|captur\w+"
+EV_DONE = (r"\b(struck|strikes?|airstrikes?|bomb(s|ed)|launch(es|ed)|invad(es|ed)|seiz(es|ed)|captur(es|ed)|oust(s|ed)|toppl(es|ed)|overthrow[ns]?|lift(s|ed)|eas(es|ed)|impos(es|ed)|nationali[sz](es|ed)|sign(s|ed)|agree[sd]?|reopen(s|ed)|"
+           r"annex(es|ed)|collaps(es|ed)|resign(s|ed)|bans|banned|halt(s|ed)|declar(es|ed))\b")
+EV_TALK = r"\b(threat\w*|warn\w*|weigh\w*|consider\w*|mull\w*|press(es|ed|ure|uring)|talks|negotiat\w*|sources say|plans?|planning|prepar\w+|ultimatum|could|may|might|urg(es|ed)|demand\w*|reportedly|offers?|seeks?|build-?up)\b"
+EV_NOT = r"mark cuban|strikes? (a |an )?(\w+ )?(deal|agreement|partnership|gold|oil)\b|cuban (sandwich|cigar)|world cup|football|soccer|baseball|olympic|recipe|tourist|earthquake|hurricane|(workers?|union|teachers?|pilots?|rail|port|nurses?|doctors?).{0,25}strikes?|panama city beach|\d+ years ago|anniversary|obituary"
+# known close ties, checked by hand. Everything else is looked up live
+EV_SEEDS = {"Cuba": "S.TO SHERF", "Venezuela": "GDRZF", "Panama": "FM.TO", "Greenland": "GRML CRML", "Ukraine": "KYIV", "Argentina": "YPF GGAL", "Colombia": "EC", "Congo": "IVN.TO", "Niger": "GLO.TO"}
+PLAY_SEEDS = [("XRX", 1.07, "2026-12-21", "paper backups against AI hackers")]       # Sako and Claude looked at it here on Dec 22
+SHARES_OF = re.compile(r"\b(?:[Ss]hares|[Ss]tock) (?:of|in) (?:(?:[Tt]he |Canad\w+|Austral\w+|British |US |U\.S\. )?[a-z\- ]*)((?:[A-Z][\w&.\-]+ ?){1,3})")
+OF_SHARES = re.compile(r"((?:[A-Z][\w&.\-]+ ){1,4})(?:[Ss]hares|[Ss]tock)\b")
+BIG_WORDS = r"\b(doubl(e|es|ed|ing)|tripl(e|es|ed)|soar(s|ed|ing)?|skyrocket(s|ed)?|rocket(s|ed)?|surg(e|es|ed|ing)|explod(e|es|ed)|jump(s|ed)?)\b|\b(up|climbs?|rises?|gains?) [2-9]\d(\.\d+)?%|\b1\d\d%"
+SYM = re.compile(r"[A-Z]{1,5}(\.(TO|V|CN|NE|L|AX))?")
+GENERIC = set("mining oil gold silver nickel copper uranium lithium tech chip chips defense crypto bank banks airline airlines cruise cannabis quantum space nuclear retail energy penny meme ai miner miners".split())
+NOT_NAME = set("why us u.s the these a an canadian american chinese european global ai small-cap penny otc nasdaq nyse tsx how what is are this exclusive breaking watch premarket".split())
+
+
+def outlet(title, srcl):
+    return (title.rsplit(" - ", 1)[1] if " - " in title else re.sub(r"https?://(www\.)?([^/]+).*", r"\2", srcl)).lower().strip()[:40]
+
+
+def event_of(title):
+    """(country, "done" | "talk") when a headline is about a government-size event in a country, else None."""
+    low = outlet_off(title).lower()
+    if re.search(EV_NOT, low) or not re.search(EV_WORDS, low):
+        return None
+    hits = sorted((re.search(rx, low).start(), c) for c, rx in COUNTRIES.items() if re.search(rx, low))
+    if not hits:
+        return None
+    # "US strikes Cuba": the country the thing happens to usually comes last ("Israel strikes Iran", "Russia invades Ukraine")
+    kind = "talk" if re.search(EV_TALK, low) else "done" if re.search(EV_DONE, low) else None
+    return (hits[-1][1], kind) if kind else None
+
+
+def event_note(st, title, link, pub, srcl, now):
+    got = None if foreign(title) else event_of(title)
+    if got:
+        c, kind = got
+        e = st["ev"].setdefault(f"{c}|{kind}", dict(src=[], best=9, title="", link="", pub=pub, heads=[]))
+        o = outlet(title, srcl)
+        if o not in [s for s, _ in e["src"]]:
+            e["src"].append([o, now])
+        src = f"{srcl} {title}".lower()
+        tier = 1 if re.search(TIER1, src) else 2 if re.search(TIER2, src) else 3
+        if tier <= e["best"]:
+            e.update(best=tier, title=title[:220], link=link, pub=pub)
+        e["heads"] = (e["heads"] + [title[:200]])[-25:]
+    low = outlet_off(title).lower()
+    if re.search(BIG_WORDS, low) and re.search(r"\b(shares|stock)\b", low) and not re.search(JUNK, low) and not re.search(LISTY, low) and not foreign(title) and not headline_ticks(title)[0]:
+        if len(st["big"]) < 60 and company_names(title):
+            st["big"].append(dict(title=title[:220], link=link, pub=pub, src=srcl[:160], t=now))
+
+
+def company_names(title):
+    """Company names a headline ties to a share move, for stocks that are not in the SEC list (Toronto, OTC)."""
+    out, title = [], re.sub(r"\([^)]*\)", " ", outlet_off(title)); title = re.sub(r"\s+", " ", title)
+    for rx in (SHARES_OF, OF_SHARES):
+        for m in rx.findall(title):
+            w = m.split()
+            while w and re.sub(r"'s$", "", w[0].lower()) in NOT_NAME:
+                w.pop(0)
+            n = re.sub(r"['’]s$", "", " ".join(w)).strip(" .-")
+            if len(n) >= 4 and not all(x in PLAINWORDS or x in GENERIC for x in n.lower().split()) and not any(re.fullmatch(rx2, n.lower()) for rx2 in COUNTRIES.values()) and n not in out:
+                out.append(n)
+    return out[:2]
+
+
+def find_symbol(name):
+    """Yahoo's symbols for a company name, the US/OTC and Toronto ones only. The name has to match, so a vague word finds nothing."""
+    import yfinance as yf
+    first, out = _norm(name).split()[:1], []
+    for x in yf.Search(name, max_results=8, news_count=0).quotes:
+        nm = _norm(f"{x.get('longname') or ''} {x.get('shortname') or ''}")
+        if x.get("quoteType") == "EQUITY" and first and first[0] in nm.split() and SYM.fullmatch(x["symbol"]) and not re.search(r"\.(NE|L|AX)$", x["symbol"]):
+            out.append(x["symbol"])
+    return out[:2]
+
+
+def play_price(t):
+    """(price, % today, % over 5 sessions, traded money today, date, split factor by day) from Yahoo's daily bars."""
+    import yfinance as yf
+    d = yf.Ticker(t).history(period="3mo", auto_adjust=False)
+    c = d["Close"].dropna()
+    if len(c) < 7:
+        return None
+    sp = [(i.date().isoformat(), float(v)) for i, v in d.get("Stock Splits", c * 0).items() if v]
+    return dict(px=float(c.iloc[-1]), day=100 * (c.iloc[-1] / c.iloc[-2] - 1), week=100 * (c.iloc[-1] / c.iloc[-6] - 1), usd=float(c.iloc[-1] * d["Volume"].loc[c.index[-1]]),
+                date=c.index[-1].date().isoformat(), splits=sp, days=[i.date().isoformat() for i in c.index])
+
+
+def find_plays(country, heads):
+    """Stocks really tied to a country: checked by hand, named in its headlines, or listed by Yahoo on its news AND describing the country in their own business summary."""
+    import yfinance as yf
+    rx, score = COUNTRIES[country], {t: 5 for t in EV_SEEDS.get(country, "").split()}
+    for h in heads:
+        for n in company_names(h):
+            for t in find_symbol(n):
+                score[t] = score.get(t, 0) + 3
+    for x in yf.Search(country, max_results=8, news_count=40).news:
+        if re.search(rx, (x.get("title") or "").lower()):
+            rel = [t for t in x.get("relatedTickers") or [] if SYM.fullmatch(t) and t not in ("SPY", "QQQ", "DIA", "CME", "CL", "GC")]
+            for t in rel if len(rel) <= 4 else []:            # a market wrap lists everything and means nothing
+                score[t] = score.get(t, 0) + 1
+    for t in sorted(score, key=lambda t: -score[t])[:10]:
+        if score[t] >= 5:
+            continue
+        try:
+            if re.search(rx, (yf.Ticker(t).info.get("longBusinessSummary") or "").lower()):
+                score[t] += 2
+        except Exception:
+            pass
+    return [t for t, s in sorted(score.items(), key=lambda x: -x[1]) if s >= 3][:5]
+
+
+def play_line(t, q):
+    tag = "🔴 already ran" if max(q["day"], q["week"]) >= 20 else "🟠 moving" if max(abs(q["day"]), abs(q["week"])) >= 7 else "🟢 hasn't moved"
+    return f"**{t}** ${q['px']:,.2f} · last day {q['day']:+.1f}% · 5 days {q['week']:+.1f}% · {tag} (price from {q['date'][5:]})"
+
+
+def first_px(q, now):
+    """Today's price while the market is open, else None: a play flagged at night is scored from the first price he could really trade at."""
+    et = dt.datetime.fromtimestamp(now, dt.timezone(dt.timedelta(hours=-5)))
+    return q["px"] if q["date"] == et.date().isoformat() and (9, 30) <= (et.hour, et.minute) < (16, 0) else None
+
+
+def track_play(st, t, px, day, why):
+    if t not in [p["tick"] for p in st["plays"]]:
+        st["plays"] = (st["plays"] + [dict(tick=t, px=px, day=day, why=why[:120], best=0.0, hit=0, back=False)])[-40:]
+
+
+def events_ready(st, now):
+    """Events that just became big: enough different sites, one of them a major one, and clearly more than that country usually gets."""
+    out, today = [], dt.datetime.fromtimestamp(now, dt.timezone(dt.timedelta(hours=-5))).date().isoformat()
+    for k, e in list(st["ev"].items()):
+        e["src"] = [s for s in e["src"] if now - s[1] < (6 if k.endswith("done") else 24) * 3600]
+        if not e["src"]:
+            del st["ev"][k]; continue
+        n, hist = len(e["src"]), st["ev_base"].setdefault(k, {})
+        usual = [v for d, v in hist.items() if d < today][-7:]
+        hist[today] = max(hist.get(today, 0), n)
+        st["ev_base"][k] = dict(sorted(hist.items())[-8:])
+        if k.endswith("talk") and now - st["ev_sent"].get(k.replace("talk", "done"), 0) < 7 * 86400:
+            continue                                  # it already happened: talk about it is not early any more
+        if n >= EV_OUTLETS and e["best"] <= 2 and (len(usual) < 3 or n >= 2 * sum(usual) / len(usual)) and now - st["ev_sent"].get(k, 0) > (3 if k.endswith("done") else 7) * 86400:
+            out.append((k.endswith("done"), n, k, e))
+    return sorted(out, key=lambda x: (-x[0], -x[1]))
+
+
+def event_watch(st, now):
+    for _, n, k, e in events_ready(st, now)[:2]:
+        if st["ev_n"] >= EV_PER_DAY:
+            return
+        country, kind = k.split("|")
+        plays = find_plays(country, e["heads"])
+        st["ev_sent"][k] = now
+        rows = []
+        for t in plays:
+            q = play_price(t)
+            if q:
+                rows.append((t, q))
+        if not rows:
+            print("event without a listed play", k, n); continue
+        st["ev_n"] += 1
+        for t, q in rows:
+            track_play(st, t, first_px(q, now), q["date"], f"{country}: {outlet_off(e['title'])}")
+        done = kind == "done"
+        send(dict(ticks=[t for t, _ in rows], group=True, title=e["title"], link=e["link"], summ="", src="🌍 World event", when=ago(e["pub"], now), tag="IT HAPPENED" if done else "STILL A RUMOR",
+                  fresh="🌍 **EVENT PLAY**", plain=f"{'This just happened' if done else 'This is still talk'} and {n} news sites are on it. These listed companies have business or news links to {country}. "
+                  + ("The early part may already be over." if done else "It may never happen, and it could hurt these stocks instead of helping them."),
+                  extra=[(f"Tied to {country}", "\n".join(play_line(t, q) for t, q in rows))], read=["A link to the news, not a direction: check if it helps or hurts", "Small stocks can lose most of their value"], color=RED if done else BLUE))
+
+
+def big_watch(st, now):
+    """A headline says a stock we have never heard of doubled: find it on Yahoo, check the move is real, post it."""
+    st["big_seen"] = {n: v for n, v in st["big_seen"].items() if now - v < 3 * 86400}
+    todo, st["big"] = st["big"][:6], st["big"][6:]
+    for h in todo:
+        for n in company_names(h["title"]):
+            if n.lower() in st["big_seen"] or st["big_n"] >= BIG_PER_DAY or now - h["pub"] > 14 * 3600:
+                continue
+            st["big_seen"][n.lower()] = now
+            rows = [(t, q) for t in find_symbol(n) for q in [play_price(t)] if q]
+            hot = [(t, q) for t, q in rows if abs(q["day"]) >= BIG_MOVE and q["usd"] >= BIG_MIN_USD and now - dt.datetime.fromisoformat(q["date"]).timestamp() < 4 * 86400]
+            if not hot or all(t in [p["tick"] for p in st["plays"]] for t, _ in hot):
+                continue                              # no real move, or it already had its card
+            st["big_n"] += 1
+            for t, q in hot:
+                track_play(st, t, first_px(q, now), q["date"], outlet_off(h["title"]))
+            send(dict(ticks=[t for t, _ in hot], title=h["title"], link=h["link"], summ="", src=source_label(h["src"] + " " + h["link"]), when=ago(h["pub"], now), tag="BIG MOVE, NEW NAME", fresh="🆕 **NOT ON OUR LIST**",
+                      plain="A stock the radar did not know just made a big move, and this headline names it.", extra=[("Prices", "\n".join(play_line(t, q) for t, q in rows))],
+                      read=["The first jump is already over", "Followed from here"], color=GREEN if hot[0][1]["day"] > 0 else RED))
+
+
+def play_step(p, q):
+    """What to say about a followed stock now: ("up", %), ("back", % now), ("end", % now) or None. Updates p."""
+    f = 1.0
+    for d, v in q["splits"]:
+        if d > p["day"]:
+            f *= v                                    # Yahoo rewrites old prices after a split, so the flagged price has to move too
+    g = 100 * (q["px"] / (p["px"] / f) - 1)
+    p["best"] = max(p["best"], g)
+    lvl = max((x for x in PLAY_UP if g >= x), default=0)
+    if len([d for d in q["days"] if d > p["day"]]) >= 20:
+        return "end", g
+    if lvl > p["hit"]:
+        p["hit"], p["back"] = lvl, False
+        return "up", g
+    if p["hit"] and not p["back"] and (100 + g) <= (100 + p["best"]) * (1 - PLAY_BACK / 100):
+        p["back"] = True
+        return "back", g
+    return None
+
+
+def follow_plays(st, now):
+    et = dt.datetime.fromtimestamp(now, dt.timezone(dt.timedelta(hours=-5)))
+    if et.weekday() >= 5 or not (9, 45) <= (et.hour, et.minute) <= (16, 20) or now - st.get("plays_t", 0) < 1500:
+        return
+    st["plays_t"] = now
+    if not st.get("plays_seeded"):
+        st["plays_seeded"] = True
+        for s in PLAY_SEEDS:
+            track_play(st, *s)
+    t0 = time.time()
+    for p in sorted(st["plays"], key=lambda p: p.get("chk", 0)):      # longest unchecked first; 40 seconds at most, so the news never waits
+        if st["play_n"] >= PLAYS_PER_DAY or time.time() - t0 > 40:
+            return
+        p["chk"] = now
+        try:
+            q = play_price(p["tick"])
+        except Exception:
+            continue
+        if not q or q["date"] < et.date().isoformat():
+            continue
+        if p["px"] is None:
+            p.update(px=q["px"], day=q["date"])
+            continue
+        was = dict(p); got = play_step(p, q)
+        if not got:
+            continue
+        what, g = got
+        if what == "end":
+            st["plays"].remove(p); st["play_log"] = (st["play_log"] + [round(g, 1)])[-200:]
+        st["play_n"] += 1
+        log = st["play_log"]
+        head = {"up": f"{p['tick']} is up {g:.0f}% since we flagged it", "back": f"{p['tick']} is giving it back: {g:+.0f}% since flagged, was {p['best']:+.0f}%", "end": f"{p['tick']} result after 20 sessions: {g:+.0f}% (best {p['best']:+.0f}%)"}[what]
+        send(dict(ticks=[p["tick"]], title=head, link=f"https://finance.yahoo.com/quote/{p['tick']}", summ="", what=f"Flagged {was['day']} at ${p['px']:,.2f} on: {p['why']}. Now ${q['px']:,.2f}.", src="🧾 Following a play", when="", tag={"up": "STILL RUNNING", "back": "FADING", "end": "RESULT"}[what],
+                  plain={"up": "The move kept going after our first alert. That is a fact about the past, not a reason to chase.", "back": f"It has dropped {PLAY_BACK}% or more from its high since the alert.", "end": f"{len(log)} plays scored so far, {sum(x > 0 for x in log)} finished up, middle result {sorted(log)[len(log) // 2]:+.0f}%." if log else ""}[what],
+                  read=[], color=GREEN if what == "up" or g > 0 and what == "end" else RED))
+
+
+def play_watch(st, now):
+    for part, job in (("event", event_watch), ("big move", big_watch), ("follow plays", follow_plays)):
+        try:
+            job(st, now)
+        except Exception as e:
+            print(part, "error", str(e)[:160])
+
+
 def theme_rows(bars, spy, now):
     """bars: {ticker: [(time, price)] hourly, 5 days}. Per theme: middle stock's move today and over 5 days, and its strongest names."""
     et = dt.timezone(dt.timedelta(hours=-5)); today = dt.datetime.fromtimestamp(now, et).date()
@@ -2260,8 +2537,8 @@ def main():
     if st["day"] != today:
         st.update(day=today, count=0, night=0, news=0, orig=0, earned=[], moves=0, movers={}, vip={})
     if st.get("lab_day") != today:
-        st.update(lab_day=today, coin_n=0, spike_n=0, spiked=[], want={}, ai_n=0, hl_n=0, hunt_n=0)
-    for k0, v0 in (("ai_hits", {}), ("gh", {}), ("hl", []), ("hl_done", {}), ("coins", {}), ("sec_q", []), ("rates", {}), ("story", []), ("own_day", {}), ("hot", {}), ("dropped", {}), ("earned", []), ("earn_wait", []), ("feed_ok", {}), ("feed_err", {}), ("orig", 0), ("coin_n", 0), ("spike_n", 0), ("spiked", []), ("want", {}), ("hl_n", 0), ("hunt_n", 0), ("hunted", {}), ("buzz", {}), ("lex", {}), ("looked", {}), ("night", 0), ("news", 0), ("moves", 0), ("vip", {})):
+        st.update(lab_day=today, coin_n=0, spike_n=0, spiked=[], want={}, ai_n=0, hl_n=0, hunt_n=0, ev_n=0, big_n=0, play_n=0)
+    for k0, v0 in (("ev", {}), ("ev_base", {}), ("ev_sent", {}), ("ev_n", 0), ("big", []), ("big_seen", {}), ("big_n", 0), ("plays", []), ("play_log", []), ("play_n", 0), ("ai_hits", {}), ("gh", {}), ("hl", []), ("hl_done", {}), ("coins", {}), ("sec_q", []), ("rates", {}), ("story", []), ("own_day", {}), ("hot", {}), ("dropped", {}), ("earned", []), ("earn_wait", []), ("feed_ok", {}), ("feed_err", {}), ("orig", 0), ("coin_n", 0), ("spike_n", 0), ("spiked", []), ("want", {}), ("hl_n", 0), ("hunt_n", 0), ("hunted", {}), ("buzz", {}), ("lex", {}), ("looked", {}), ("night", 0), ("news", 0), ("moves", 0), ("vip", {})):
         st.setdefault(k0, v0)
     st["posted"] = [p for p in st["posted"] if now - p["t"] < 24 * 3600]
     spike_watch(st, now)                           # first, before the feeds: speed matters most here
@@ -2303,6 +2580,7 @@ def main():
             if fresh(e, now):
                 buzz_note(st, e.get("title", ""), url, now)
                 note_ai(st, e.get("title", ""), e.get("link", ""), url, now)
+                event_note(st, e.get("title", ""), e.get("link", ""), calendar.timegm(p0), url, now)
                 hl_note(st, e.get("title", ""), e.get("link", ""), calendar.timegm(e.get("published_parsed") or e.get("updated_parsed")), url, now, summ=e.get("summary", ""))
             c = classify(e.get("title", ""), re.sub("<[^>]+>", " ", e.get("summary", "")), url)
             if not c:
@@ -2407,6 +2685,8 @@ def main():
             print("headline moves posted", headline_watch(st, now), "watching", len(st["hl"]))
         except Exception as e:
             print("headline watch error", str(e)[:160])
+    if slow:
+        play_watch(st, now)                        # world events, unknown names, and stocks flagged earlier
     # 5b) AI LAB + CRYPTO WATCH (own budget)
     try:
         lab_watch(st, now, today)

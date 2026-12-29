@@ -289,6 +289,36 @@ CHECKS += [
     ("theme board: rare earths up and marked late, one-stock themes left out", "rare earths" in _tr and "AI chips" not in _tr and n.theme_stage(_tr["rare earths"], True).startswith("🟠 Late")),
     ("theme with fresh news and a small move is early", n.theme_stage(dict(day=1.5, week=3), True).startswith("🟢 Early") and "Falling" in n.theme_stage(dict(day=-4, week=30), True)),
 ]
+# Dec 29: Cuba -> Sherritt, and XRX followed after the alert
+def _evst():
+    return dict(ev={}, ev_base={}, ev_sent={}, ev_n=0, big=[], big_seen={}, big_n=0, plays=[], play_log=[], play_n=0)
+_T = 1798459200.0      # Dec 28, 2026 noon UTC
+_e1, _e2, _e3 = _evst(), _evst(), _evst()
+for _t in ("Trump says US launched strike against Cuba - Reuters", "US warplanes strike military sites in Havana - CNBC", "US strikes Cuba shipyard - BBC", "US struck Cuba overnight - The Hill"):
+    n.event_note(_e1, _t, "x", _T, GNEWS, _T)
+for _t in ("Trump weighs military action against Cuba, sources say - Reuters", "US threatens Cuba regime with strikes - Politico", "Cuba leaders urged to accept exile - Miami Herald", "US may tighten Cuba blockade - Axios"):
+    n.event_note(_e2, _t, "x", _T, GNEWS, _T)
+n.event_note(_e3, "US struck Cuba overnight - The Hill", "x", _T, GNEWS, _T)
+_e4 = _evst(); _e4["ev"] = {k: dict(v, src=[list(x) for x in v["src"]]) for k, v in _e1["ev"].items()}; _e4["ev_base"] = {"Cuba|done": {"2026-12-2%d" % i: 6 for i in range(3, 7)}}
+n.event_note(_e3, "Sherritt shares nearly double after US strikes Cuba - Mining.com", "x", _T, GNEWS, _T)
+_p = dict(tick="XRX", px=1.0, day="2026-12-21", best=0.0, hit=0, back=False)
+_q = lambda px, sp=(), k=3: dict(px=px, splits=list(sp), days=["2026-12-2%d" % i for i in range(2, 2 + k)])
+_steps = [n.play_step(_p, _q(x)) for x in (1.2, 1.6, 1.7, 2.1, 1.4, 1.3)]
+CHECKS += [
+    ("Cuba strikes on 4 sites = event that happened", [x[2] for x in n.events_ready(_e1, _T)] == ["Cuba|done"]),
+    ("Cuba rumors on 4 sites = still talk, before anything happens", [x[2] for x in n.events_ready(_e2, _T)] == ["Cuba|talk"]),
+    ("one small site is not an event", not n.events_ready(_e3, _T)),
+    ("a country that is in the news like this every day is not new", not n.events_ready(_e4, _T)),
+    ("not events: Mark Cuban, a business deal, a pilots' strike", not any(n.event_of(x) for x in ("Mark Cuban warns on crypto", "Nvidia strikes deal with Taiwan firm", "Pilots strike hits Argentina flights"))),
+    ("the country it happens to, not the one doing it", n.event_of("Russia strikes Ukraine power grid")[0] == "Ukraine"),
+    ("a stock the SEC list does not know is found by name", n.company_names("Sherritt shares nearly double after US strikes Cuba") == ["Sherritt"] and len(_e3["big"]) == 1),
+    ("name after 'shares in'", n.company_names("Shares in Canadian nickel producer Sherritt International surge 57% after US strikes") == ["Sherritt International"]),
+    ("Gold Reserve is a name, 'Gold shares' is not", n.company_names("Gold Reserve shares soar 93% after Maduro capture") == ["Gold Reserve"] and not n.company_names("Gold shares surge")),
+    ("followed play: +50%, doubled, giving it back, each said once", [x and x[0] for x in _steps] == [None, "up", None, "up", "back", None]),
+    ("a 1-for-10 reverse split is not a 10x gain", n.play_step(dict(_p, best=0.0, hit=0, back=False), _q(10.0, [("2026-12-23", 0.1)])) is None),
+    ("flagged at night: scored from the next session's price", n.first_px(dict(px=0.2, date="2026-12-24"), _T) is None and n.first_px(dict(px=0.3, date="2026-12-28"), _T + 4 * 3600) == 0.3),
+    ("result after 20 sessions", n.play_step(dict(_p), dict(px=0.8, splits=[], days=["2027-01-%02d" % i for i in range(1, 22)]))[0] == "end"),
+]
 n.filing_text, n.cap_of = _real[:2]; n.CIK2T.clear(); n.CIK2T.update(_real[2])
 for name, ok in CHECKS:
     fails += not ok
