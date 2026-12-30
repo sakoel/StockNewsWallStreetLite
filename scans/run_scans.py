@@ -9,7 +9,7 @@ et = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) - dt.timedelta(hours=
 RUN = 'import sys, os, runpy; f = sys.argv[1]; sys.path.insert(0, os.path.dirname(f)); sys.argv = [f]; runpy.run_path(f, run_name="__main__")'
 plan = {'midday': ['ignition.py', 'bottom.py'], 'preclose': ['od2.py', 'ignition.py', 'bottom.py'],
         'close': ['levels.py', 'bottom.py', 'divergence.py', 'retest.py', 'flow.py', 'news_tracker.py'] + (['basewatch.py'] if et.weekday() == 4 else [])}[mode]
-parts, alerts = [], []
+parts, alerts, raw = [], [], {}
 for s in plan:
     try:
         r = subprocess.run([sys.executable, '-I', '-c', RUN, os.path.join(H, s)], capture_output=True, text=True, timeout=600, cwd=H)
@@ -25,19 +25,22 @@ for s in plan:
     for l in txt.splitlines():
         if l.startswith('!!') or 'IGNITION' in l and '🔥 IGNITION SCAN' not in l or ('BOTTOM CHECKLIST: ' in l and ('FLUSH' in l or 'BOTTOM FORMING' in l)):
             alerts.append(l)
-    parts.append(txt)
+    parts.append(txt); raw[s[:-3]] = txt
 head = f"🤖 **AUTO SCAN · {mode.upper()} · {et:%a %b %d %H:%M} ET**" + (f"\n<@{PING}> ⚠️ " + ' | '.join(a.strip('! ')[:90] for a in alerts[:4]) if alerts and PING else (f"\n⚠️ " + ' | '.join(a.strip('! ')[:90] for a in alerts[:4]) if alerts else ''))
 body = head + '\n```\n' + '\n\n'.join(parts) + '\n```'
 print(body)
-if HOOK:
-    chunks, cur = [], ''
-    for line in body.split('\n'):
-        if len(cur) + len(line) > 1850:
-            chunks.append(cur + ('\n```' if cur.count('```') % 2 else '')); cur = '```\n' if cur.count('```') % 2 else ''
-        cur += line + '\n'
-    chunks.append(cur)
-    for ch in chunks:
-        requests.post(HOOK, json={'content': ch[:2000], 'allowed_mentions': {'users': [PING] if PING else []}}, timeout=20)
+if HOOK:   # cards like #wallstreet-lite (Dec 30); the full text above stays in the server log
+    sys.path.insert(0, H)
+    import cards, time
+    msgs = cards.messages(mode, raw)
+    if alerts and PING:
+        msgs[0]['content'] = f'<@{PING}>'
+    for m in msgs:
+        r = requests.post(HOOK, json={**m, 'username': 'Auto Scan', 'allowed_mentions': {'users': [PING] if PING else []}}, timeout=20)
+        if r.status_code >= 400:   # a card Discord refuses still goes out as text
+            print('card refused', r.status_code, r.text[:200])
+            requests.post(HOOK, json={'content': '\n'.join(e['description'] for e in m.get('embeds', []))[:1950], 'allowed_mentions': {'parse': []}}, timeout=20)
+        time.sleep(1)
 if mode == 'close':   # the setup radar posts its own card (Dec 25)
     try:
         r = subprocess.run([sys.executable, '-I', '-c', RUN, os.path.join(H, 'setups.py')], capture_output=True, text=True, timeout=2400, cwd=H)
