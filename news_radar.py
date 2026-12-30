@@ -2437,6 +2437,63 @@ def not_moved(row, rates):
     return sorted(out, key=lambda x: -x[3])[:4]
 
 
+# ------------------------- NEW THEME SCAN (Sako, Dec 30: every 30 minutes; the auto-scan only looked at 10:15 and 3:10) -------------------------
+SCAN_EVERY, SCAN_PCT, SCAN_USD, SCAN_MAX_CAP, SCAN_PER_DAY = 1790, 8.0, 2e6, 2e10, 5
+SCAN_SKIP = r"biotech|drug manufact|shell compan|exchange traded|asset management|closed-end"      # these jump one by one, on their own news
+SCAN_BROAD = r"^software|information technology|medical (device|instrument)|^banks|specialty|conglomerate|internet content|electronic components|semiconductors$"      # big mixed groups: 3 names is chance, 5 is not
+
+
+def group_up(rows):
+    """rows = [(ticker, % today, theme from our list or "", industry)]. Returns {group: [(ticker, %)]} for groups big enough to be a theme."""
+    g = {}
+    for t, pct, topic, ind in rows:
+        name = topic or ind
+        if name and not (not topic and re.search(SCAN_SKIP, ind.lower())):
+            g.setdefault((name, bool(topic)), []).append((t, pct))
+    return {k: sorted(v, key=lambda x: -x[1]) for (k, known), v in g.items() if len(v) >= (5 if not known and re.search(SCAN_BROAD, k.lower()) else 3)}
+
+
+def theme_scan(st, now):
+    """Which kinds of small stocks are jumping together right now? Unlike the board it is not limited to our lists: unknown names are grouped by industry."""
+    import yfinance as yf
+    et = dt.datetime.fromtimestamp(now, dt.timezone(dt.timedelta(hours=-5)))
+    if et.weekday() >= 5 or not (9, 45) <= (et.hour, et.minute) <= (15, 55) or now - st.get("scan_t", 0) < SCAN_EVERY:
+        return 0
+    st["scan_t"] = now
+    q = yf.EquityQuery
+    r = yf.screen(q("and", [q("gt", ["percentchange", SCAN_PCT]), q("eq", ["region", "us"]), q("btwn", ["intradaymarketcap", 2e7, SCAN_MAX_CAP]),
+                            q("gte", ["intradayprice", 1]), q("gt", ["dayvolume", 100000])]), sortField="percentchange", sortAsc=False, size=150)
+    up = [x for x in r["quotes"] if x["symbol"].isalpha() and not (len(x["symbol"]) == 5 and x["symbol"][-1] in "WRU") and x.get("quoteType", "EQUITY") == "EQUITY"
+          and (x.get("regularMarketPrice") or 0) * (x.get("regularMarketVolume") or 0) >= SCAN_USD
+          and dt.datetime.fromtimestamp(x.get("regularMarketTime") or 0, et.tzinfo).date() == et.date()]
+    topics, inds = {t: n for n, _, k in reversed(LINKS) for t in k.split()}, st.setdefault("ind", {})
+    for x in [x for x in up if x["symbol"] not in topics and x["symbol"] not in inds][:40]:
+        try:
+            inds[x["symbol"]] = yf.Ticker(x["symbol"]).info.get("industry") or ""
+        except Exception:
+            pass                                   # not saved, so the next scan asks again
+    if len(inds) > 1500:
+        st["ind"] = inds = dict(list(inds.items())[-1000:])
+    names = {x["symbol"]: x.get("shortName") or x["symbol"] for x in up}
+    groups = group_up([(x["symbol"], x["regularMarketChangePercent"], topics.get(x["symbol"], ""), inds.get(x["symbol"], "")) for x in up])
+    st["scanned"] = {k: v for k, v in st.get("scanned", {}).items() if now - v < 30 * 3600}
+    if st.get("scan_day") != et.date().isoformat():
+        st.update(scan_day=et.date().isoformat(), scan_n=0)
+    n = 0
+    print("theme scan:", len(up), "stocks up", {k: len(v) for k, v in groups.items()})
+    for name, g in sorted(groups.items(), key=lambda x: -len(x[1])):
+        if name in st["scanned"] or name in st.get("grp", {}) or st["scan_n"] >= SCAN_PER_DAY:
+            continue                               # already told him about this group
+        st["scanned"][name] = now; st["scan_n"] += 1; n += 1
+        h = topic_headline(st, name, now)
+        news = (h["title"], h["link"]) if h else next((x for x in (own_headline(st, t, names[t], now) for t, _ in g[:3]) if x), None)
+        send(dict(ticks=[t for t, _ in g[:6]], group=True, title=news[0] if news else f"{len(g)} {name} stocks are jumping together", link=news[1] if news else f"https://finance.yahoo.com/quote/{g[0][0]}",
+                  summ=h.get("sum", "") if h else "", fresh="🔥 **HAPPENING NOW**", src="Theme scan", when=name, tag="NEW GROUP",
+                  plain=f"{len(g)} {name} stocks are up {SCAN_PCT:.0f}% or more today. " + ("The headline above may be the reason." if news else "I found no headline that explains it, so it could be chance."),
+                  extra=[("Up today", "\n".join(f"📈 **{t}** {p:+.1f}%" for t, p in g[:8]))], read=["Most group jumps fade, so check the reason first"], color=GREEN), THEME_HOOK)
+    return n
+
+
 def theme_board(st, now):
     """One message in #themes that rewrites itself every 10 minutes. A new one starts each trading day."""
     et = dt.datetime.fromtimestamp(now, dt.timezone(dt.timedelta(hours=-5)))
@@ -2692,6 +2749,10 @@ def main():
         lab_watch(st, now, today)
     except Exception as e:
         print("lab/coin error", str(e)[:120])
+    try:
+        theme_scan(st, now)                        # new groups, every 30 minutes
+    except Exception as e:
+        print("theme scan error", str(e)[:160])
     if THEME_HOOK and now - st.get("board_t", 0) >= 580:
         st["board_t"] = now
         try:

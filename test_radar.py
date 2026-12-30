@@ -319,6 +319,14 @@ CHECKS += [
     ("flagged at night: scored from the next session's price", n.first_px(dict(px=0.2, date="2026-12-24"), _T) is None and n.first_px(dict(px=0.3, date="2026-12-28"), _T + 4 * 3600) == 0.3),
     ("result after 20 sessions", n.play_step(dict(_p), dict(px=0.8, splits=[], days=["2027-01-%02d" % i for i in range(1, 22)]))[0] == "end"),
 ]
+# Dec 30: theme scan every 30 minutes
+_g = n.group_up([("RC", 20.9, "", "REIT - Mortgage"), ("KREF", 11.3, "", "REIT - Mortgage"), ("MITT", 8.5, "", "REIT - Mortgage"), ("AA", 30, "", "Biotechnology"), ("BB", 30, "", "Biotechnology"), ("CC", 30, "", "Biotechnology"),
+                 ("S1", 9, "", "Software - Application"), ("S2", 9, "", "Software - Application"), ("S3", 9, "", "Software - Application"), ("USAR", 13, "rare earths", "Other Industrial Metals & Mining"),
+                 ("UAMY", 14, "rare earths", ""), ("TMC", 18, "rare earths", ""), ("X1", 9, "", ""), ("X2", 9, "", ""), ("X3", 9, "", "")])
+CHECKS += [
+    ("theme scan: an unknown group and a known theme both found", set(_g) == {"REIT - Mortgage", "rare earths"} and _g["rare earths"][0][0] == "TMC"),
+    ("theme scan: closed on weekends and at night", n.theme_scan({}, 1798300800.0) == 0),
+]
 n.filing_text, n.cap_of = _real[:2]; n.CIK2T.clear(); n.CIK2T.update(_real[2])
 for name, ok in CHECKS:
     fails += not ok
