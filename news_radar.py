@@ -86,9 +86,9 @@ THEMES = (r"\btruce\b|trade war|(us|u\.s\.|trump|china).{0,30}trade (deal|pact|a
           # Dec 8: health/pandemic, policy, macro catalysts
           r"|new (covid )?variant|variant of concern|outbreak|pandemic|public health emergency|who (alert|declares|warns)"
           r"|rescheduling|stablecoin|crypto (bill|law)|stimulus|ceasefire|peace (deal|talks)|faa certif|robotaxi|solid.state|takeover talks")
-JUNK = (r"investors? alleges?|class action|- digg$|law news$|death cross|\d+-year-old who|stock (still )?looks|looks (cheap|hard to call)|why retail investors|^what is |represents? .* in .*(acquisition|merger|sale)|law firm|key .*trends|highlights .*(trends|advancements)|here.s how much|"
+JUNK = (r"investors? alleges?|class action|investigated for|(is|are) being investigated|stock news:|- digg$|law news$|death cross|\d+-year-old who|stock (still )?looks|looks (cheap|hard to call)|why retail investors|^what is |represents? .* in .*(acquisition|merger|sale)|law firm|key .*trends|highlights .*(trends|advancements)|here.s how much|"
         r"eth holdings|btc holdings|bitcoin holdings|crypto holdings|tokens\b|funding round|series [a-f] |valuation of|cramer|remembers|recalls|looks back|motley|zacks|should you|here's what i think|is it a buy|stocks? to buy|smart money|reasons to|could make you|millionaire"
-        r"|pelosi|would be worth|betting big|this \$|wall street pro|top pick|\d+% (gains|upside)|price prediction|class action|deadline alert|investors (with|who)|law firm|hagens berman|securities fraud|shareholder alert|\?$")
+        r"|pelosi|would be worth|betting big|this \$|wall street pro|top pick|\d+% (gains|upside)|price prediction|class action|deadline alert|investors (with|who)|law firm|investigated for|hagens berman|securities fraud|shareholder alert|\?$")
 TIER1 = r"sec\.gov|globenewswire|prnewswire|pr newswire|business ?wire|federalregister|nvidianews|\.gov"
 TIER2 = r"\bnbc|cbs news|abc news|politico|axios|\bap news|new york times|washington post|\bcnn\b|nikkei|semafor|fox business|bbc|reuters|bloomberg|wall street journal|wsj|cnbc|financial times|\bft\b|the information|associated press|barron"
 MONEY = re.compile(r"\$\s?(\d+(?:\.\d+)?)\s?(billion|million|bn|mn|b|m)\b", re.I)

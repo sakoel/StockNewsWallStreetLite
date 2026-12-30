@@ -20,8 +20,11 @@ for t, ln in C['spec_tracker'].items():
 w = yf.download(C['two_hundred_week'], period='max', interval='1wk', progress=False, auto_adjust=False)['Close']
 out.append("📉 200-WEEK")
 for t in C['two_hundred_week']:
-    x = w[t].dropna(); line = float(x.rolling(200).mean().iloc[-1]); p = px(t)[0] if t in c else float(x.iloc[-1])
-    out.append(f"{t} ${p:.2f} vs 200-wk ${line:.2f} ({100*(p/line-1):+.1f}%)")
+    try:
+        x = w[t].dropna(); line = float(x.rolling(200).mean().iloc[-1]); p = px(t)[0] if t in c else float(x.iloc[-1])
+        out.append(f"{t} ${p:.2f} vs 200-wk ${line:.2f} ({100*(p/line-1):+.1f}%)")
+    except Exception:   # Dec 28: one empty Yahoo answer here hid every holdings line
+        out.append(f"{t}: no price from Yahoo")
 pb = C['paper_book']
 eq = pb['cash'] + sum(n * px(t)[0] for t, n in pb['positions'].items())
 spy = c['SPY'].dropna(); ref = float(spy.loc[pb['spy_ref_date']]) if pb['spy_ref_date'] in spy.index.strftime('%Y-%m-%d') else float(spy.iloc[0])

@@ -7,7 +7,8 @@ Posts its own card (SETUPS_WEBHOOK if set, else SCANS_WEBHOOK). ASOF=YYYY-MM-DD 
 import ast, csv, datetime as dt, json, os, re, sys, urllib.parse, warnings, xml.etree.ElementTree as ET
 import numpy as np, pandas as pd, requests, yfinance as yf
 warnings.filterwarnings('ignore')
-H = os.path.dirname(os.path.abspath(__file__))
+H = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, H)
+import fillday  # repairs days missing from Yahoo (Dec 29 was missing, so no card was posted)
 LOG, STATE = os.path.join(H, 'setups_log.csv'), os.path.join(H, 'setups_state.json')
 FIELDS = ['date', 'ticker', 'lane', 'group', 'close', 'day_pct', 'vol_x', 'below_high_pct', 'cap_m', 'peers', 'shares_1y_pct', 'news', 'headline']
 MAX_CARDS, HOLD = 5, 63
@@ -75,6 +76,11 @@ def find(C, V, i=-1):
     return out
 
 
+def about(title, word, t):
+    """Is this headline about the company? Case matters: ticker DUO is not Apple's iPhone Duo (Dec 28)."""
+    return bool(re.search(rf'\b({re.escape(word)}|{re.escape(word.upper())}|{re.escape(word.title())})\b', title) if word != t else False) or bool(re.search(rf'\b{re.escape(t)}\b', title) if len(t) > 2 else re.search(rf'[$(:]\s?{re.escape(t)}\b', title))
+
+
 def headline(t, name, day):
     """Newest headline that is really about this company, from the day itself or the 3 days before."""
     word = re.sub(r'[^A-Za-z0-9 ].*', '', name).split()
@@ -87,7 +93,7 @@ def headline(t, name, day):
             title, src = it.findtext('title') or '', it.findtext('source') or ''
             title = title[:-len(src) - 3] if src and title.endswith(' - ' + src) else title
             when = pd.Timestamp(it.findtext('pubDate')).date()
-            if when > day or (day - when).days > 3 or not re.search(rf'\b({re.escape(word)}|{re.escape(t)})\b', title, re.I):
+            if when > day or (day - when).days > 3 or not about(title, word, t):
                 continue
             rows.append((bool(BIG.search(title)) and not LISTY.search(title), not LISTY.search(title), title, src, it.findtext('link') or ''))
         if any(BUYOUT.search(r[2]) for r in rows):
@@ -101,7 +107,7 @@ def headline(t, name, day):
         try:
             for n in yf.Ticker(t).news or []:
                 n = n.get('content') or {}; title = n.get('title') or ''; when = pd.Timestamp(n.get('pubDate')).date()
-                if 0 <= (day - when).days <= 3 and re.search(rf'\b({re.escape(word)}|{re.escape(t)})\b', title, re.I) and not LISTY.search(title):
+                if 0 <= (day - when).days <= 3 and about(title, word, t) and not LISTY.search(title):
                     kind = 'buyout' if BUYOUT.search(title) else 'offer' if OFFER.search(title) else 'named' if NAMED.search(title) else 'big' if BIG.search(title) else 'some'
                     return kind, title[:150], (n.get('canonicalUrl') or {}).get('url') or ''
         except Exception:
@@ -197,9 +203,15 @@ def main():
     full = C.notna().mean(axis=1) > .4; O, C, V = O[full], C[full], V[full]
     if ASOF:
         O, C, V = O[:ASOF], C[:ASOF], V[:ASOF]
-    day = C.index[-1].date()
-    if not ASOF and st.get('last') == str(day):
-        print('setup radar: no newer full day than', day); return
+    days = [C.index[-1]] if ASOF else [x for x in C.index if str(x.date()) > st.get('last', '')][-3:]   # catch up on days a late or failed run missed
+    if not days:
+        print('setup radar: no newer full day than', st.get('last')); return
+    for x in days:
+        one_day(x, U, O[:x], C[:x], V[:x])
+
+
+def one_day(ts, U, O, C, V):
+    day, old = ts.date(), list(csv.DictReader(open(LOG))) if os.path.exists(LOG) else []
     stocks = [x for x in C.columns if x != 'SPY']
     T, hits = themes(), find(C[stocks], V[stocks])
     recent = {r['ticker'] for r in old if (day - dt.date.fromisoformat(r['date'])).days <= 28}
