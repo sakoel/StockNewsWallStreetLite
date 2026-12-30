@@ -1,15 +1,15 @@
 """Turns the scans' text into cards that look like #wallstreet-lite (Sako, Dec 30, 2026). Plain words first, numbers second.
 Claude's scheduled runs read these cards too, so every signal keeps its name: RETEST, REVIEW, CLUSTER, FALLEN ANGEL, BOTTOM CHECKLIST.
 If a scan's text can't be understood, that part is posted as plain text, never dropped."""
-import re, urllib.parse
+import re
 GREEN, RED, GREY, BLUE, ORANGE = 0x2ECC71, 0xE74C3C, 0x95A5A6, 0x3498DB, 0xE67E22
 WHEN = {'midday': '🕙 **MIDDAY SCAN**', 'preclose': '🕒 **BEFORE THE CLOSE**', 'close': '🔔 **AFTER THE CLOSE**'}
 
 
 def chat(title):
-    q = (f'Market scan: "{title}". Explain it like I\'m 5: what does it mean, does it matter, and what should I watch next? Check the latest news and prices first. '
-         'Before answering, read my Google Doc "Market System RUNBOOK (scheduled runs)" for my rules and setups. Keep it short. Research only.')
-    return '💬 **[Claude chat](https://claude.ai/new?q=' + urllib.parse.quote(q, safe='') + ')**'
+    """Words and plus signs only: Discord turned %20 into literal text in the chat box (Dec 30). Short on purpose, to save usage."""
+    q = f'Market scan. {title[:120]}. Explain simply in under 120 words. What it means, does it matter, what to watch next. Check price and latest news. Research only.'
+    return '💬 **[Claude chat](https://claude.ai/new?q=' + '+'.join(re.sub(r'[^A-Za-z0-9.\- ]+', ' ', q.replace('%', ' pct ')).split()) + ')**'
 
 
 def card(kind, head, title, body='', fields=(), color=GREY, foot='', when=''):
@@ -45,7 +45,7 @@ def bottom(t):
     if not m:
         raise ValueError('no checklist')
     g = lambda rx: (re.search(rx, t) or [None, None])[1]
-    state, n, spy, zg, vix, cr, crn = m.group(1), int(m.group(2)), g(r'SPY ([\d.]+)'), g(r'zero-gamma ([\d.]+)'), g(r'VIX ([\d.]+)'), g(r'Credit \(HYG/IEF\) ([A-Z]+)'), g(r'Credit [^:]*: ([^|]+?) (?:\||$)')
+    state, n, spy, zg, vix, cr = m.group(1), int(m.group(2)), g(r'SPY ([\d.]+)'), g(r'zero-gamma ([\d.]+)'), g(r'VIX ([\d.]+)'), g(r'Credit \(HYG/IEF\) ([A-Z]+)')
     on = [a for a, b in (('VIX above 30', 'VIX>=30'), ('fear is higher now than later', 'VIX/VIX3M>=1.05'), ('SPY below the calm line', 'SPY<zero-gamma'), ('heavy bets on a drop', 'P/C spike')) if re.search(re.escape(b) + r"'?: True", t)]
     say = {'CALM': 'The market is calm', 'STRESS': 'The market is stressed', 'FLUSH': 'Panic selling', 'BOTTOM FORMING': 'A bottom may be forming'}.get(state, state.capitalize())
     f = [('SPY', f'${float(spy):,.2f}' if spy else '', True), ('Fear gauge (VIX)', f'{vix}' + (' · low' if float(vix) < 17 else ' · high' if float(vix) >= 25 else ' · normal') if vix else '', True),

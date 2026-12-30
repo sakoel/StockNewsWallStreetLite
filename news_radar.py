@@ -2058,15 +2058,16 @@ def ticker_facts(t):
     return rows, (about[:200].rsplit(" ", 1)[0] + "…" if len(about) > 200 else about)
 
 
+def chat_link(text):
+    """Claude chat link with nothing to encode: Discord turned %20 into literal text in the chat box, which cost Sako usage (Dec 30). Words, dots and plus signs only."""
+    text = text.replace("%", " pct ").replace("&", " and ").replace("'", "").replace("\u2019", "")
+    return "https://claude.ai/new?q=" + "+".join(re.sub(r"[^A-Za-z0-9.\- ]+", " ", text).split())
+
+
 def ask_claude(d):
-    """Link that opens a new Claude chat with a question about this alert typed in. Never mentions what Sako owns: links can end up in logs."""
-    outlet = re.sub(r"[^A-Za-z' ]", "", d["src"]).strip()
-    q = (f"News alert on {', '.join(d['ticks'][:4]) or 'the market'}: \"{re.sub(r'[*_`]', '', d['title'])[:180]}\" ({outlet}). "
-         "Explain it like I'm 5: what happened, how good or bad is it for the stock, is it already priced in, and what should I watch next? Check the latest news and price first. "
-         "Before answering, read my Google Doc \"Market System RUNBOOK (scheduled runs)\" for my rules and setups, and say if this fits any of them. Keep it short. Research only.")
-    if not re.search(r"news\.google|yahoo\.com/quote", d["link"]) and len(d["link"]) < 200:
-        q += f" Source: {d['link']}"
-    return "https://claude.ai/new?q=" + requests.utils.quote(q, safe="")
+    """A short question about this alert. Never mentions what Sako owns: links can end up in logs. No RUNBOOK read: that doc is long and every click paid for it."""
+    title = re.sub(r"\s+", " ", re.sub(r"[*_`]", "", d["title"])).strip()[:110].rsplit(" ", 1)[0] if len(d["title"]) > 110 else re.sub(r"[*_`]", "", d["title"])
+    return chat_link(f"{' '.join(d['ticks'][:4]) or 'Market'} news. {title}. Explain simply in under 120 words. Why is it moving, is it priced in, the main risk, what to watch next. Check price and latest news. Research only.")
 
 
 def build_card(d):
@@ -2541,9 +2542,9 @@ def theme_board(st, now):
             text += "\nNo headline about it yet"
         fields.append(dict(name=r["name"][:1].upper() + r["name"][1:], value=text[:1020], inline=False))
     st["board_sum"] = dict(list(sums.items())[-60:])
-    q = f"Theme check. Top themes today: {', '.join(r['name'] for r in pick[:5])}. Explain like I'm 5 what is driving each, which is still early and which is late, and what to watch next. Check the latest news and prices first. Read my Google Doc \"Market System RUNBOOK (scheduled runs)\" for my rules. Keep it short. Research only."
+    q = f"Theme check. {' and '.join(r['name'] for r in pick[:4]) or 'No theme'}. Explain simply in under 120 words. What drives each, which is early, which is late, what to watch. Check latest news and prices. Research only."
     card = dict(title=f"Theme board · {et:%a %b %d}", color=PURPLE, fields=fields,
-                description=("Which groups of stocks are moving together, and why." if pick else "No group is moving much right now.") + f"\n💬 **[Claude chat](https://claude.ai/new?q={requests.utils.quote(q, safe='')})**",
+                description=("Which groups of stocks are moving together, and why." if pick else "No group is moving much right now.") + f"\n💬 **[Claude chat]({chat_link(q)})**",
                 footer=dict(text=f"Updated {et:%H:%M} ET · refreshes every 10 minutes · research only"))
     body = {"embeds": [card], "username": "News Radar", "allowed_mentions": {"parse": []}}
     day = et.date().isoformat()
