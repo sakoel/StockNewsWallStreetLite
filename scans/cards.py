@@ -63,7 +63,7 @@ def od2(t):
     if not s and not down:
         raise ValueError('no screen')
     return [card('Big moves', 'Biggest drops and jumps', f'{len(down)} fell hard, {len(up)} jumped 8% or more',
-                 'A big drop only counts as an overreaction if the news behind it turns out to be wrong. The 3:31pm check looks into that.',
+                 'A big drop only counts as an overreaction if the news behind it turns out to be wrong..',
                  [('Fell', cut([f'📉 **{a}** {b}%' for a, b in down], 10), True), ('Jumped', cut([f'📈 **{a}** +{b}%' for a, b in up], 10), True),
                   ('Kinds of stocks', 'Best: ' + ', '.join(f'{n} {v:+.1f}%' for v, n in s[:3]) + '\nWorst: ' + ', '.join(f'{n} {v:+.1f}%' for v, n in s[-3:][::-1]) if s else '', False)], BLUE)]
 
