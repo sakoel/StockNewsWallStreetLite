@@ -1599,7 +1599,7 @@ NEWS_TOPICS = [
 # who decides, and what counts as deciding or announcing (a plain "calls for" by the president moved card lenders, so talk by HIM counts too)
 BN_POWER = r"\btrump\b|white house|supreme court|appeals court|\bcourt\b|\bjudge\b|congress|\bsenate\b|\bhouse (votes|passes|approves)|commerce (dep|sec)\w*|treasury|\bbessent\b|\blutnick\b|pentagon|\bfda\b|\bdea\b|\bftc\b|\bfcc\b|\bferc\b|\bepa\b|\bcms\b|medicare|medicaid|\bchina\b|beijing|\bindonesia\b|\bcongo\b|\bchile\b|\brussia\b|\biran\b|\beu\b|\bopec\b|\bopec\+|\bus\b(?= (bans|imposes|to|halts|lifts|orders|launches|strikes|approves))|\bwho\b(?= declares)"
 BN_ACT = (r"\b(impos(es?|ed)|orders(?! (from|for|worth|that|under|on hold))|ordered|sign(s|ed)|bans|banned|halts?|halted|lift(s|ed)|cuts|cutting|caps|directs?|directed|strikes? down|struck down|blocks?|blocked|upholds?|rules (that|against|for|in|on|\w+ (is|are|can|must))|ruled|approv(es?|ed)|rejects?|rejected|declares?|declared|propos(es?|ed)|"
-          r"calls? for|closes?|closed|agree[ds]?|passes|passed|suspends?|suspended|restricts?|curbs (exports?|imports?|sales|shipments)|exempts?|reclassif\w+|seiz(es|ed)|launch(es|ed) (strikes?|attacks?|(an? )?(\w+ )?(probe|investigation|war))|sets|extends|extended|(?<!-)ends|ended|scraps|(says|said) (he|it|the us|us) (will|to|would)|to (impose|ban|buy|cut|end|block|raise|take))\b")
+          r"calls? for|closes?|closed|agree[ds]?|passes|passed|suspends?|suspended|restricts?|curbs (exports?|imports?|sales|shipments)|exempts?|reclassif\w+|seiz(es|ed)|launch(es|ed) (strikes?|attacks?|(an? )?(\w+ )?(probe|investigation|war))|sets|extends|extended|(?<!-)ends|ended|scraps|(says|said) (he|it|the us|us) (will|to|would)|to (impose|ban|buy|cut|end|block|raise|take(?! effect)))\b")
 BN_SHOCK = r"\b(explosion|fire at|shuts?|shut down|halts?|halted|strike at|workers strike|strike hits|mudslide|accident|outage|force majeure|suspends?|attack(s|ed)?|disrupt\w*|closes?|closed|fails?|collapses?|hits? (a )?(new )?(all-time |record )(high|low)?|hits? record|surges?|soars?|plunges?|crash(es)?|tumbles?|output cut)\b"
 BN_NOT = (r"price target|\b(up|down)graded\b|\bdowngrades?\b|\bupgrades\b(?! (its|to|network))|analysts?\b|initiat\w+ (at|coverage)|\brating\b|here.s (why|what|how)|^(why|how|what|should|is|are|can|will|does|where|when|who (is|are)|which)\b|\?$|stocks? to (buy|watch|own)|in 20[34]\d|years? ago|history of|opinion|explained|explainer|"
           r"^forget\b|the 10-point|key facts|week in review|daily digest|newsletter|;|#\d|history says|price i.d pay|derailed|senators? (want|push|urge)|pushes\b.{0,20}\bban|trump accounts|funds? needs? to buy|(could|did|do|does|can) not recall|"
@@ -1789,6 +1789,17 @@ def off_high(t):
         return 0.0
 
 
+# Dec 31, first live false alarm: "50% tariffs on Canadian auto and steel goods set to take effect Jan. 1" got 4 of 4, but Trump announced it on Aug 24.
+# A start date, a deadline or a reminder is not a new decision, unless the headline also says someone just decided something.
+GR_OLD = r"\b(set|due|scheduled|about|poised|expected|slated) to (take effect|begin|start|kick in|rise|hit|go into)|\b(takes?|taking|took|go(es)?|going|went|comes?|coming) (in)?(to )?(effect|force)\b|\bkicks? in\b|\bdeadline\b|\blooms?\b|\bnears\b|\bstarts? (today|tomorrow|this week|next week|(on )?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*)|what (changes|to know)|\bas\b.{0,40}\b(tariffs?|dut(y|ies)) (begin|start|loom)"
+GR_NEW = r"\b(signs?|signed|imposes?|imposed|announces?|announced|orders?|ordered|bans|banned|unveils?|declares?|approves?|approved|raises|raised|doubles|doubled|lifts|lifted|halts|halted|launches)\b"
+
+
+def old_decision(title):
+    low = title.lower()
+    return bool(re.search(GR_OLD, low)) and not re.search(GR_NEW, low)
+
+
 def move_after(t, pub, now):
     """% move of a stock since the last price before the news, or None when nothing trades."""
     import yfinance as yf
@@ -1806,9 +1817,13 @@ def grade(card, now):
     if not g:
         return card
     low = g["title"].lower(); kind = g["kind"]
+    if old_decision(low) and not g.get("gov"):
+        return dict(card, read=["Not a new decision: this is the start date or deadline of something announced earlier"] + card.get("read", []))
     talk, hurt = bool(re.search(GR_TALK, low)), False
     if kind in ("topic", "talk"):
         lead = next((k for rx, k in SELLS if re.search(rx, low)), [])
+        if "canad" in low and "CLF" in lead:
+            lead = [t for t in lead if t != "CLF"]     # it owns the Canadian mills of Stelco, so a tariff on Canada also hurts it
         if not lead or not (re.search(GR_LIMIT, low) or g.get("gov")):
             return card
         hurt = bool(re.search(EASE, low)) and not re.search(GR_CUT, low)

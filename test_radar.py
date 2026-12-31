@@ -512,6 +512,10 @@ GR = [("copper tariff at night: strong, TGB first", _g1b.startswith("🚨🚨�
       ("US takes 10% stake in a small miner: strong", "STRONG NEWS" in _gr("Trump administration takes 10% stake in Trilogy Metals - Reuters")[0]),
       ("a drug rejection is never graded as good", _gr("FDA rejects Pfizer's cancer drug - Reuters")[0] == ""),
       ("a big company's approval is only almost", "ALMOST" in _gr("FDA approves Pfizer's cancer drug - Reuters")[0]),
+      ("a start date of an old tariff is not news (first live false alarm)", not any(_gr(x)[0] for x in ("Trump's 50% tariffs on Canadian auto and steel goods set to take effect Jan. 1 - CNBC", "Copper tariff takes effect today - Reuters", "Steel tariff deadline nears for Canada - Reuters"))
+       and n.big_news("Trump's 50% tariffs on Canadian auto and steel goods set to take effect Jan. 1 - CNBC", "", G) is None),
+      ("a new tariff that names its start date still counts", "STRONG" in _gr("Trump imposes 15% tariff on refined copper, set to take effect Jan. 1 - Reuters")[0]),
+      ("tariff on Canadian steel does not lead with CLF", "CLF" not in _gr("Trump imposes new tariff on Canadian steel imports - Reuters")[1].get("shout", "CLF")),
       ("small sites never earn a banner", _gr("NSA urges faster shift to post-quantum encryption - Israel Defense")[0] == ""),
       ("no clear winner, no grade", _gr("FAA grounds SpaceX Falcon 9 after failure - Reuters")[0] == "" and _gr("Trump signs order cutting prescription drug prices - Reuters")[0] == "")]
 CHECKS += [("grade: " + a, bool(b)) for a, b in GR]
