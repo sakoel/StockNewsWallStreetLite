@@ -7,7 +7,7 @@ import datetime as dt, json, re, sys, time, warnings
 import pandas as pd, yfinance as yf
 warnings.filterwarnings('ignore')
 NY = 'America/New_York'
-KINDS = [('Posted for the news itself', 'Big news'), ('WHITE HOUSE', 'White House'), ('HALTED, NEWS PENDING', 'Halt'), ('Premarket scan', 'Premarket group'), ('SQUEEZE WATCH', 'Squeeze'), ('EVENT PLAY', 'Event'), ('Theme scan', 'New group'), ('Volume spike', 'Volume spike'), ('HAPPENING NOW', 'Happening now'), ('STILL MOVING', 'Still moving'), ('NEW**', 'New')]
+KINDS = [('STRONG NEWS', 'Grade: strong'), ('**ALMOST', 'Grade: almost'), ('Posted for the news itself', 'Big news'), ('WHITE HOUSE', 'White House'), ('HALTED, NEWS PENDING', 'Halt'), ('Premarket scan', 'Premarket group'), ('SQUEEZE WATCH', 'Squeeze'), ('EVENT PLAY', 'Event'), ('Theme scan', 'New group'), ('Volume spike', 'Volume spike'), ('HAPPENING NOW', 'Happening now'), ('STILL MOVING', 'Still moving'), ('NEW**', 'New')]
 SKIP = r'SQUEEZE RESULT|SOURCE CHECK|Theme board|since we flagged it'
 
 

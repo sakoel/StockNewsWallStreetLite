@@ -459,7 +459,7 @@ def _instant(t, src, want):
     got += b["ticks"] if b else []
     return bool(got) if want == "any" else want in got
 _miss = [t for _, t, src, want in KINDCASES if not _instant(t, src, want)]
-QUIET = ["Trump weighs new copper tariff, sources say - Reuters", "Is Nvidia stock a buy after the FDA news? - CNBC", "Why Moderna shares jumped today - CNBC", "Goldman Sachs raises price target on Tesla to $400 - CNBC",
+QUIET = ["Is Nvidia stock a buy after the FDA news? - CNBC", "Why Moderna shares jumped today - CNBC", "Goldman Sachs raises price target on Tesla to $400 - CNBC",
          "Stocks making the biggest moves premarket: Nvidia, Tesla - CNBC", "Fed official says rates should stay high - Reuters", "Jefferies cuts Nike to hold - CNBC", "Judge rules in celebrity divorce case - CNN",
          "Gold prices steady ahead of Fed decision - Reuters", "Ford recalls the history of the Mustang - CNN", "China launches satellite - Reuters", "Nike signs LeBron James to lifetime deal - CNBC", "How Boeing lost its way - WSJ",
          "Trump signs bill naming post office - Reuters", "Jensen Huang said 'I do not recall' 138 times in Nvidia spy-probe testimony - CNBC", "Dell urges parents to claim Trump Accounts - CNBC", "SEC investigation of Arqit discontinued without enforcement action - Reuters"]
@@ -468,7 +468,7 @@ def _bn():
     return dict(bn=[], bn_n=0, bn_night=0, hl=[], gov=[], story=[])
 _cap, n.cap_of = n.cap_of, lambda t: 5e9
 _b1 = _bn(); n.big_note(_b1, "Trump weighs copper tariff, sources say - Reuters", "", "a", G, _gt - 7200, _gt - 7100); n.first_out(_b1, "Trump weighs copper tariff, sources say - Reuters", _gt - 7200, _gt - 7100)
-n.big_note(_b1, "Trump imposes copper tariff - Reuters", "", "b", G, _gt, _gt + 60); _r1 = n.big_ready(_b1, _gt + 60)
+n.big_note(_b1, "Trump imposes copper tariff - Reuters", "", "b", G, _gt, _gt + 60); _r0 = n.big_ready(_b1, _gt + 60); _r1 = [x for x in _r0 if x[0]["kind"] == "topic"]
 n.big_note(_b1, "Trump orders 15% duty on imports of refined copper - Bloomberg", "", "c", G, _gt + 7200, _gt + 7260); _r2 = n.big_ready(_b1, _gt + 7260)
 n.big_note(_b1, "Trump lifts copper import tariff - Reuters", "", "d", G, _gt + 9000, _gt + 9060); _r3 = n.big_ready(_b1, _gt + 9060)
 _b2 = _bn(); n.big_note(_b2, "Samsung in talks to acquire Modexus, sources say - Reuters", "", "a", G, _gt, _gt + 60); _s1 = n.big_ready(_b2, _gt + 60)
@@ -490,6 +490,49 @@ CHECKS += [
     ("premarket scan only runs 4:10 to 9:25 on weekdays", n.early_scan({}, _day) == 0),
     ("short names: Gilead yes, ordinary words no", n.SHORT2T.get("gilead") == "GILD" and not any(w in n.SHORT2T for w in ("target", "bullish", "token", "united", "definitive"))),
 ]
+# grades. Sizes and moves are fixed here so the test needs no internet
+_sz = {"TGB": 2.6e9, "FCX": 8e10, "MP": 7e9, "UUUU": 1.7e9, "RCAT": 3e8, "UMAC": 4e8, "ONDS": 3e9, "AVAV": 9e9, "TMQ": 6e8, "PFE": 1.5e11, "CAPR": 5e8, "INTC": 4e11}
+_oh, n.off_high = n.off_high, lambda t: 27.0
+n.cap_of, _mvf, n.move_after = (lambda t: _sz.get(t, 5e9)), n.move_after, (lambda t, pub, now: 3.0)
+def _gr(title, src=G, now=_day, age=300, move=3.0):
+    n.move_after = lambda t, pub, now: move
+    s = _bn()
+    if "whitehouse" in src:
+        c = n.gov_alert(s, title, "", "x", src, now - age, now)
+    else:
+        n.big_note(s, title, "", "x", src, now - age, now); r = n.big_ready(s, now); c = r[0][1] if r else None
+    c = n.grade(c, now) if c else {}
+    return (c.get("banner") or "")[:60], c
+_g1b, _g1c = _gr(_fs, _WH, _gt + 60, 60)
+GR = [("copper tariff at night: strong, TGB first", _g1b.startswith("🚨🚨🚨 **STRONG NEWS · 4 of 4") and _g1c["ticks"][:2] == ["TGB", "FCX"] and "TGB" in _g1c["shout"]),
+      ("same news after TGB already ran 23%: almost, and says late", "ALMOST · 3 of 4" in _gr("Trump imposes 15% tariff on refined copper imports - Reuters", move=23.0)[0]),
+      ("China only weighing rare earth curbs (CRML case): almost, only talk", "ALMOST · 3 of 4" in _gr("China weighs ban on rare earth exports, sources say - Reuters")[0] and "talk" in _gr("China weighs ban on rare earth exports, sources say - Reuters")[0]),
+      ("China really bans rare earth exports: strong", "STRONG NEWS · 4 of 4" in _gr("China bans rare earth exports to the US - Reuters")[0]),
+      ("copper tariff lifted: strong, but bad for them", "BAD FOR THESE" in _gr("Trump lifts copper import tariff - Reuters")[0]),
+      ("US takes 10% stake in a small miner: strong", "STRONG NEWS" in _gr("Trump administration takes 10% stake in Trilogy Metals - Reuters")[0]),
+      ("a drug rejection is never graded as good", _gr("FDA rejects Pfizer's cancer drug - Reuters")[0] == ""),
+      ("a big company's approval is only almost", "ALMOST" in _gr("FDA approves Pfizer's cancer drug - Reuters")[0]),
+      ("small sites never earn a banner", _gr("NSA urges faster shift to post-quantum encryption - Israel Defense")[0] == ""),
+      ("no clear winner, no grade", _gr("FAA grounds SpaceX Falcon 9 after failure - Reuters")[0] == "" and _gr("Trump signs order cutting prescription drug prices - Reuters")[0] == "")]
+CHECKS += [("grade: " + a, bool(b)) for a, b in GR]
+# his own setups: (headline, name that must lead, name that could be hurt or "", talk only?)
+MYCASES = [("US and Iran reach ceasefire agreement - Reuters", "TZOO", "TPET", False), ("US, Iran in talks on ceasefire deal, sources say - Reuters", "TZOO", "TPET", True), ("US launches strikes on Iranian nuclear sites - Reuters", "TPET", "TZOO", False),
+           ("Iran closes Strait of Hormuz - Reuters", "TPET", "JBLU", False), ("Trump lifts Cuba sanctions - Bloomberg", "SHERF", "", False), ("White House orders agencies to adopt post-quantum encryption by 2028 - Reuters", "LAES", "", False),
+           ("Researchers crack RSA encryption with quantum computer - CNBC", "LAES", "", False), ("Zcash upgrade approved in community vote - Bloomberg", "CYPH", "", False), ("Trump signs deepfake labeling law - Reuters", "DMRC", "", False),
+           ("Supreme Court upholds age verification law - Reuters", "IDN", "", False), ("Congress passes bill expanding Pell Grants to trade schools - Reuters", "LINC", "", False), ("Trump signs order to buy American uranium for reactors - Reuters", "OKLO", "", False),
+           ("FCC approves AST SpaceMobile satellite-to-phone service - Reuters", "ASTS", "", False), ("Samsung raises DRAM prices 30% - Reuters", "MU", "", False), ("Hospitals return to paper records after ransomware attack - CNBC", "XRX", "", False)]
+_bad = []
+for _t, _a, _b2x, _tk in MYCASES:
+    _x = n.big_news(_t, "", G); _c = _gr(_t)[1]
+    if not _x or _x["kind"] != "spark" or _a not in _x["ticks"][:3] or (_b2x and _b2x not in _x["hurt"]) or bool("TALK" in _x["label"]) != _tk or ("ALMOST" in _c.get("banner", "")) != _tk and not _tk and "STRONG" not in _c.get("banner", ""):
+        _bad.append((_t[:45], _x and (_x["kind"], _x["ticks"][:3]), _c.get("banner")))
+NOTMINE = ["Iran rejects US ceasefire deal - Reuters", "Mark Cuban strikes deal with drugmaker - CNBC", "Trump warns Iran over nuclear weapons - Reuters", "Judge blocks age verification law - Reuters", "Laptop prices rise on memory shortage - CNBC", "Quantum computers could one day break encryption - CNBC", "Newspaper hit by cyberattack - Reuters"]
+_loud2 = [x for x in NOTMINE if (n.big_news(x, "", G) or {}).get("kind") == "spark"]
+CHECKS += [(f"his setups: {len(MYCASES) - len(_bad)} of {len(MYCASES)} recognized {_bad}", not _bad), (f"his setups: look-alikes stay out {_loud2}", not _loud2),
+           ("his names still get squeeze alerts, big watched names don't", list(n.pick_squeezes([XQ], 160)) == ["XRX"] and not n.pick_squeezes([{**XQ, "symbol": "IREN"}], 160))]
+CHECKS += [("grade: the message on the phone starts with the grade", n.build_card(dict(_g1c, what=" "))["description"].startswith("🚨🚨🚨"))]
+CHECKS += [("fast searches: government news every minute", len(n.FAST_NEWS) == 4)]
+n.move_after, n.off_high = _mvf, _oh
 n.cap_of = _cap
 for _d, _v in zip((n.CIK2T, n.NAME2T, n.SHORT2T), _keep):
     _d.clear(); _d.update(_v)
