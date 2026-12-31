@@ -13,10 +13,6 @@
       "below": 558.68,
       "why": "thesis wrong level"
     },
-    "DRAM": {
-      "below": 31.92,
-      "why": "Nov 25 low"
-    },
     "MRVL": {
       "below": 144.0,
       "why": "log #5 overreaction call"

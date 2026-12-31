@@ -37,7 +37,7 @@ SQ_MAX_PER_DAY = 2        # own small budget, does not eat the normal alert budg
 SQ_PAPER_TEST = 20        # first 20 alerts are a paper test; each gets a result post after 3 sessions
 SQ_BACKUP_TOP = 100       # if Yahoo refuses the exact short-interest filter: use its 100 most-shorted list (stocks over $1 only)
 
-HOLDINGS = "NVDA GOOG META DRAM AXTI IREN".split()     # pings when these move or have a scoop
+HOLDINGS = "NVDA GOOG META AXTI IREN".split()     # pings when these move or have a scoop
 BASKET = ("MRVL LITE COHR CBRS ANT ASTS FLY OKLO SYM LEU FRMI BE FCEL TSLA SPCX INTC ISRG SYK ADSK SPGI AVGO TSM MU AMD "
           "NBIS CRWV LAES ARQQ BTQ QUBT IONQ RGTI QBTS PANW ZS CRWD NET FTNT OKTA BAH LDOS ALAB CRDO AAOI VRT GEV CEG "
           "VST SMR RKLB MDB DELL ORCL MSFT AMZN "
