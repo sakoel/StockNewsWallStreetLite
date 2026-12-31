@@ -1,6 +1,8 @@
 """7pm check helper (Sako, Dec 30, 2026). Scores the day's radar alerts and lists the big movers that got no alert.
 Usage: python3 nightly.py posts1.json [posts2.json ...]     (files saved from Discord: any JSON that holds messages with a timestamp and text)
-Rule: an alert counts from the first price Sako could trade at: the minute of the alert, or the 9:30 open if it came before the market. Compared with the close."""
+Rule: an alert counts from the first price Sako could trade at: the minute of the alert, or the 9:30 open if it came before the market.
+Main score since Dec 31 (Sako: "they usually fade at the end"): the highest price AFTER the alert that day, when it came, and how deep it dipped first. The close is kept as a second number,
+because nobody sells the exact top: a kind of alert with good highs and bad closes is a quick trade, not a hold."""
 import datetime as dt, json, re, sys, time, warnings
 import pandas as pd, yfinance as yf
 warnings.filterwarnings('ignore')
@@ -60,13 +62,17 @@ def main(paths):
             if x not in C: continue
             s = C[x].dropna(); s = s[(s.index >= max(w, open_)) & (s.index < end)]
             if len(s) < 2: continue
-            rows.append((k, x, w.strftime('%H:%M'), s.iloc[0], 100 * (s.iloc[-1] / s.iloc[0] - 1), 100 * (H[x][s.index].max() / s.iloc[0] - 1)))
-        R = pd.DataFrame(rows, columns='kind tick time price close best'.split())
-        print(f'\nALL: {(R.close > 0).sum()} of {len(R)} closed higher than the alert | middle result {R.close.median():+.1f}% | best point (middle) {R.best.median():+.1f}%')
-        for k, g in R.groupby('kind'):
-            print(f'{k}: {(g.close > 0).sum()} of {len(g)} up, middle {g.close.median():+.1f}%')
-        o = R.sort_values('close', ascending=False)
-        print('\nBEST'); print(o.head(6).round(2).to_string(index=False)); print('\nWORST'); print(o.tail(6).round(2).to_string(index=False))
+            p, h = s.iloc[0], H[x][s.index].iloc[1:]             # from the minute after the alert: the alert minute's own high may have come first
+            top = h.idxmax(); low = s[:top].min()
+            rows.append((k, x, w.strftime('%H:%M'), p, max(0.0, 100 * (h.max() / p - 1)), top.strftime('%H:%M'), int((top - s.index[0]).total_seconds() // 60), 100 * (low / p - 1), 100 * (s.iloc[-1] / p - 1)))
+        R = pd.DataFrame(rows, columns='kind tick alert price high high_at mins dip_first close'.split())
+        def line(g):
+            return f'{(g.high >= 5).sum()} of {len(g)} reached +5% ({(g.high >= 10).sum()} reached +10%), middle high {g.high.median():+.1f}% after {g.mins.median():.0f} minutes | at the close: {(g.close > 0).sum()} up, middle {g.close.median():+.1f}%'
+        print('\nALL:', line(R))
+        for k, g in sorted(R.groupby('kind'), key=lambda x: -x[1].high.median()):
+            print(f'{k}: {line(g)}')
+        o = R.sort_values('high', ascending=False)
+        print('\nBEST (by high after the alert)'); print(o.head(8).round(2).to_string(index=False)); print('\nWORST'); print(o.tail(6).round(2).to_string(index=False))
     q, got = yf.EquityQuery, []
     for op, v, asc in (('gt', 10, False), ('lt', -10, True)):
         r = None
