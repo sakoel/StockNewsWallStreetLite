@@ -327,6 +327,16 @@ CHECKS += [
     ("theme scan: an unknown group and a known theme both found", set(_g) == {"REIT - Mortgage", "rare earths"} and _g["rare earths"][0][0] == "TMC"),
     ("theme scan: closed on weekends and at night", n.theme_scan({}, 1798300800.0) == 0),
 ]
+# Dec 31: volume watch for tiny oil names. 1798731000 = Thu Dec 31 2026 10:30 ET
+_v = 1798731000.0
+_vb = lambda usd, at=_v, px=1.6: [(at - 60 * i, px, usd / 5 / px) for i in range(5, 0, -1)]
+CHECKS += [
+    ("volume watch: $80K in 5 minutes on a stock that normally does $5K", (n.vol_hit(_vb(8e4), 5e3, 1.5, _v) or {}).get("x", 0) > 15),
+    ("volume watch: normal trading stays quiet", n.vol_hit(_vb(1e4), 5e3, 1.5, _v) is None and n.vol_hit(_vb(1e5), 2.6e4, 1.5, _v) is None),
+    ("volume watch: the open needs double", n.vol_hit(_vb(8e4, _v - 3300), 5e3, 1.5, _v - 3300) is None and n.vol_hit(_vb(2e5, _v - 3300), 5e3, 1.5, _v - 3300)),
+    ("volume watch: premarket goes by price", n.vol_hit(_vb(0, _v - 7200, 1.65), 5e3, 1.5, _v - 7200) and n.vol_hit(_vb(0, _v - 7200, 1.54), 5e3, 1.5, _v - 7200) is None),
+    ("volume watch: old prices and weekends are ignored", n.vol_hit(_vb(8e4), 5e3, 1.5, _v + 3600) is None and n.vol_hit(_vb(8e4, _v + 2 * 86400), 5e3, 1.5, _v + 2 * 86400) is None),
+]
 n.filing_text, n.cap_of = _real[:2]; n.CIK2T.clear(); n.CIK2T.update(_real[2])
 for name, ok in CHECKS:
     fails += not ok

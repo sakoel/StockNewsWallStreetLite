@@ -1682,7 +1682,71 @@ def late_headlines(st, now):
                       read=[f"It was {pct:+}% when the spike alert went out"], color=BLUE))
 
 
+# ------------------------- VOLUME WATCH (Sako, Dec 31: "alert me as soon as volume comes in for them") -------------------------
+# The normal spike alert needs a $100M company and $500K in 10 minutes, so it can never see these. Yahoo has no premarket volume: before 9:30 only the price counts.
+VOL_WATCH = {"TPET": "Iran / oil", "BATL": "Iran / oil", "INDO": "Iran / oil"}
+VOL_UNTIL = "2027-01-15"                    # the list switches itself off after this day
+VOL_X, VOL_USD, VOL_PRE, VOL_AGAIN, VOL_PER_DAY = 6.0, 5e4, 8.0, 2700, 4      # x normal, dollars in 5 minutes, premarket % move, seconds between posts, posts per stock per day
+
+
+def vol_hit(bars, base, prev, now):
+    """bars: [(time, price, volume)] of 1 minute, base: normal dollars per 5 minutes, prev: last close. Returns what to say, or None."""
+    et = dt.datetime.fromtimestamp(now, dt.timezone(dt.timedelta(hours=-5)))
+    last = [b for b in bars if 0 <= now - b[0] <= 420]
+    if et.weekday() >= 5 or not last or not prev:
+        return None
+    px, day = last[-1][1], 100 * (last[-1][1] / prev - 1)
+    if (9, 30) <= (et.hour, et.minute) < (16, 0):
+        last = [b for b in last if b[0] >= now - 360 and dt.datetime.fromtimestamp(b[0], et.tzinfo).strftime("%H:%M") >= "09:30"]
+        usd = sum(p * v for _, p, v in last)
+        need = max(VOL_USD, VOL_X * base) * (2 if (et.hour, et.minute) < (9, 40) else 1)      # the open is always busy
+        return dict(px=px, day=day, usd=usd, x=usd / base if base else 0) if usd >= need else None
+    if (4, 0) <= (et.hour, et.minute) < (9, 30) and abs(day) >= VOL_PRE:
+        return dict(px=px, day=day, usd=0, x=0)
+    return None
+
+
+def vol_watch(st, now):
+    et = dt.datetime.fromtimestamp(now, dt.timezone(dt.timedelta(hours=-5)))
+    day = et.date().isoformat()
+    if day > VOL_UNTIL or et.weekday() >= 5 or not 4 <= et.hour < 16:
+        return 0
+    import yfinance as yf
+    names, vw = list(VOL_WATCH), st.setdefault("vw", {})
+    if vw.get("day") != day:
+        d = yf.download(names, period="6d", interval="5m", progress=False, auto_adjust=False)
+        base, prev = {}, {}
+        for t in names:
+            c = d["Close"][t].dropna(); c = c[[x.tz_convert(et.tzinfo).date() < et.date() for x in c.index]]
+            u = (c * d["Volume"][t].reindex(c.index)).dropna()
+            if len(c):
+                base[t], prev[t] = float(u.mean()), float(c.iloc[-1])
+        if not base:
+            return 0
+        vw.clear(); vw.update(day=day, base=base, prev=prev, said={})
+    d, n = yf.download(names, period="1d", interval="1m", prepost=True, progress=False, auto_adjust=False), 0
+    for t in names:
+        if t not in vw["base"] or t not in d["Close"]:
+            continue
+        c = d["Close"][t].dropna()
+        h = vol_hit([(x.timestamp(), float(p), float(v)) for x, p, v in zip(c.index, c, d["Volume"][t].reindex(c.index).fillna(0))], vw["base"][t], vw["prev"][t], now)
+        said = vw["said"].setdefault(t, [])
+        if not h or len(said) >= VOL_PER_DAY or (said and now - said[-1] < VOL_AGAIN):
+            continue
+        said.append(now); n += 1
+        news, up = own_headline(st, t, t, now), h["day"] >= 0
+        size = f"${h['usd'] / 1000:,.0f}K traded in 5 minutes, {h['x']:.0f}x normal" if h["usd"] else "Premarket: price only, volume is not visible before 9:30"
+        send(dict(ticks=[t], title=news[0] if news else f"{t}: {'volume is coming in' if h['usd'] else 'moving before the open'}, no company headline found", link=news[1] if news else f"https://finance.yahoo.com/quote/{t}", summ="",
+                  fresh="👀 **ON YOUR VOLUME WATCH**", src="⚡ Volume watch", when="right now", tag="UP" if up else "DOWN", what="" if news else f"{t} is on the watch for {VOL_WATCH[t]} news. Check whether something just broke.", plain="",
+                  read=[size, f"{h['day']:+.1f}% since the last close, now ${h['px']:.2f}", "These often open high and fade the same day. Not a buy signal"], color=GREEN if up else RED))
+    return n
+
+
 def spike_watch(st, now):
+    try:
+        vol_watch(st, now)
+    except Exception as e:
+        print("volume watch error", str(e)[:160])
     for part, job in (("spike", lambda: volume_spikes(st, now)), ("late headline", lambda: late_headlines(st, now) if st["want"] and now - st.get("want_t", 0) >= 120 else None)):
         try:
             job()
