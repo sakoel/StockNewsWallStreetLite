@@ -2839,14 +2839,22 @@ def main():
 
 
 def second_look():
-    """The server starts a run about every minute. Checking spikes once more in between keeps the gap near 40 seconds."""
+    """The server starts a run about every minute. Checking again in between keeps the gap short: the volume watch from 4:00, all spikes from 9:36."""
     et = dt.datetime.now(dt.timezone(dt.timedelta(hours=-5)))
-    if not SLOW_EVERY or et.weekday() >= 5 or not (9, 36) <= (et.hour, et.minute) <= (15, 59):
+    if not SLOW_EVERY or et.weekday() >= 5 or not (4, 0) <= (et.hour, et.minute) <= (15, 59):
         return
-    time.sleep(30)
-    st = json.load(open(STATE_FILE))
-    if "spiked" in st:
-        spike_watch(st, time.time())
+    for last in (False, True):
+        time.sleep(15)
+        st = json.load(open(STATE_FILE))
+        if "spiked" not in st:
+            return
+        if last and (et.hour, et.minute) >= (9, 36):
+            spike_watch(st, time.time())               # includes the volume watch
+        else:
+            try:
+                vol_watch(st, time.time())
+            except Exception as e:
+                print("volume watch error", str(e)[:160])
         json.dump(st, open(STATE_FILE, "w"))
 
 
