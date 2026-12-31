@@ -80,13 +80,13 @@ RISK = (r"offering|at-the-market|dilut|going concern|guidance cut|lowers? (guida
         r"|collapse|explosion|fire at|outage|accident|halts? (work|construction)|paus(e|es|ed) (construction|work|development)")
 RUMOR = r"sources say|sources said|people familiar|according to (people|sources)|reportedly|\btalks\b|\bnears\b|nearing|is said to|exclusive[-:]|rumou?r|\bleak(s|ed)?\b|exploring a sale|weighs"
 SOFT = r"memorandum of understanding|\bmou\b|letter of intent|\bloi\b|collaborat|explore|pilot|permit"
-THEMES = (r"\btruce\b|trade war|(us|u\.s\.|trump|china).{0,30}trade (deal|pact|agreement)|encryption (broken|cracked)|break(s|ing)? (rsa|encryption)|post-quantum|quantum.?safe|export (ban|control)|chip ban|rare earth"
+THEMES = (r"(trade|tariff|china|chinese|beijing).{0,60}\btruce\b|\btruce\b.{0,60}(trade|tariff|china|chinese|beijing)|trade war|(us|u\.s\.|trump|china).{0,30}trade (deal|pact|agreement)|encryption (broken|cracked)|break(s|ing)? (rsa|encryption)|post-quantum|quantum.?safe|export (ban|control)|chip ban|rare earth"
           r"|grid emergency|data center (moratorium|ban)|executive order|cyber ?attack|fda approv|breakthrough designation"
           r"|nuclear (license|approval)|nsa advisory|cisa"
           # Dec 8: health/pandemic, policy, macro catalysts
           r"|new (covid )?variant|variant of concern|outbreak|pandemic|public health emergency|who (alert|declares|warns)"
           r"|rescheduling|stablecoin|crypto (bill|law)|stimulus|ceasefire|peace (deal|talks)|faa certif|robotaxi|solid.state|takeover talks")
-JUNK = (r"investors? alleges?|class action|investigated for|(is|are) being investigated|stock news:|- digg$|law news$|death cross|\d+-year-old who|stock (still )?looks|looks (cheap|hard to call)|why retail investors|^what is |represents? .* in .*(acquisition|merger|sale)|law firm|key .*trends|highlights .*(trends|advancements)|here.s how much|"
+JUNK = (r"investors?: class|investors? alleges?|class action|investigated for|(is|are) being investigated|stock news:|- digg$|law news$|death cross|\d+-year-old who|stock (still )?looks|looks (cheap|hard to call)|why retail investors|^what is |represents? .* in .*(acquisition|merger|sale)|law firm|key .*trends|highlights .*(trends|advancements)|here.s how much|"
         r"eth holdings|btc holdings|bitcoin holdings|crypto holdings|tokens\b|funding round|series [a-f] |valuation of|cramer|remembers|recalls|looks back|motley|zacks|should you|here's what i think|is it a buy|stocks? to buy|smart money|reasons to|could make you|millionaire"
         r"|pelosi|would be worth|betting big|this \$|wall street pro|top pick|\d+% (gains|upside)|price prediction|class action|deadline alert|investors (with|who)|law firm|investigated for|hagens berman|securities fraud|shareholder alert|\?$")
 TIER1 = r"sec\.gov|globenewswire|prnewswire|pr newswire|business ?wire|federalregister|nvidianews|\.gov"
@@ -825,7 +825,7 @@ LINKS = SECTORS + [
     ("weight-loss drugs", r"glp-1|obesity|weight.loss", "LLY NVO VKTX AMGN"),
     ("cannabis", r"cannabis|marijuana|rescheduling", "MSOS TLRY CGC"),
     ("rare earths", r"rare[ -]earths?|critical minerals?|antimony", "USAR MP CRML UAMY UUUU ALOY TMC NB AREC"),
-    ("US-China trade", r"\btruce\b|trade (war|deal|talks?|pact)|busan|(china|beijing|\bxi\b).{0,50}(tariff|trade|agreement|sanction|retaliat\w+|countermeasure)\w*|tariffs?\b.{0,30}(china|chinese)", "MP USAR CRML UUUU NVDA AMD AXTI COHR TSLA BABA PDD"),      # Dec 23: the truce extension hit rare earths in one minute and no topic matched it
+    ("US-China trade", r"(trade|tariff|china|chinese|beijing|\bxi\b|busan).{0,60}\btruce\b|\btruce\b.{0,60}(trade|tariff|china|chinese|beijing|\bxi\b)|trade (war|deal|talks?|pact)|busan|(china|beijing|\bxi\b).{0,50}(tariff|trade|agreement|sanction|retaliat\w+|countermeasure)\w*|tariffs?\b.{0,30}(china|chinese)", "MP USAR CRML UUUU NVDA AMD AXTI COHR TSLA BABA PDD"),      # Dec 23: the truce extension hit rare earths in one minute and no topic matched it
     # Dec 31: the refined copper tariff had no topic, so TGB, FCX, IE and HBM were never tied to it. Needs a market word, so a junior miner's drill results don't count
     ("copper", r"\bcopper\b.{0,60}\b(tariffs?|dut(y|ies)|imports?|exports?|prices?|futures|refin\w+|supply|shortage|smelt\w+|stocks|record)\b|\b(tariffs?|dut(y|ies)|imports?|exports?|refined|shortage)\b.{0,60}\bcopper\b", "FCX TGB GUNN IE HBM SCCO TECK ERO"),
     ("steel / aluminum", r"\b(steel|alumini?um)\b.{0,60}\b(tariffs?|dut(y|ies)|imports?|prices?|quotas?)\b|\b(tariffs?|dut(y|ies)|imports?|quotas?)\b.{0,60}\b(steel|alumini?um)\b", "NUE STLD CLF AA CENX"),
@@ -844,6 +844,7 @@ HOLDINGS_SET = set(HOLDINGS)
 
 # ------------------------- WHITE HOUSE, RIGHT AWAY (Sako, Dec 31: the copper tariff came out 21:48 ET, we posted at 04:28 and only for GUNN) -------------------------
 # Its titles rarely say "signs" or "bans", so they never counted as a decision and waited for a price to move, which can't happen at night.
+GOV_LATE_BARE = 2 * 3600       # without a stock list it has to be fresh
 GOV_SAME, GOV_KEEP, GOV_LATE, GOV_PER_DAY = 3 * 3600, 24 * 3600, 12, 8     # one card per topic per 3 hours, remembered 24h, accepted up to 12 hours late
 GOV_TRADE = r"\btariffs?\b|\bimport(s|ed)?\b|\bexport(s|ed)?\b|\bdut(y|ies)\b|section (232|301)|\bquotas?\b"
 GOV_SKIP = r"^(remarks|readout|statement|gallery|photos?|video|icymi|what they are saying|press (briefing|gaggle)|nominations?|president.s (daily )?schedule)|\b(day|week|month), 20\d\d|flags? (at|to) half|disaster declaration"
@@ -892,6 +893,8 @@ def gov_alert(st, title, summary, link, url, pub, now):
     if not hit or not -600 < now - pub < GOV_LATE * 3600:
         return None
     topic, tied = hit
+    if not tied and (now - pub > GOV_LATE_BARE or re.search(r"^annex|harmonized tariff schedule", title.lower())):
+        return None                                   # Dec 31: a tariff annex, 11 hours late and with no stocks, is noise
     same = topic if tied else "trade: " + " ".join(sorted(words(outlet_off(title))))[:80]
     today = sum(now - g["t"] < 20 * 3600 for g in st.get("gov", []))
     if gov_seen(st, same, now, GOV_SAME) or today >= GOV_PER_DAY:

@@ -493,6 +493,16 @@ CHECKS += [
 n.cap_of = _cap
 for _d, _v in zip((n.CIK2T, n.NAME2T, n.SHORT2T), _keep):
     _d.clear(); _d.update(_v)
+_war = ["18 Dead Before Putin's Truce: Is Zelensky Sabotaging Trump's Peace Push? - Livemint", "Russian Missiles Pound Kyiv and Ukrainian Cities Hours Before Truce - The New York Times"]
+_cn = ["US-China trade truce gives stocks Christmas lift - Reuters", "U.S., China Extend Trade Truce for 6 Months. What It Means for Stocks. - Barron's", "Trump and Xi extend truce to July 10 - Bloomberg"]
+_ax = "ANNEX I MODIFICATIONS TO THE HARMONIZED TARIFF SCHEDULE OF THE UNITED STATES Effective with respect to articles entered"
+CHECKS += [
+    ("a truce in Ukraine is not rare earth news", not any(set(n.headline_ticks(x)[2]) & {"USAR", "CRML", "MP"} for x in _war)),
+    ("a US-China truce still is", all({"USAR", "CRML", "MP"} <= set(n.headline_ticks(x)[2]) for x in _cn)),
+    ("tariff annex and late White House pages without stocks stay quiet, fresh ones and late ones with stocks post", n.gov_alert(dict(hl=[]), _ax, "", "x", _WH, _gt, _gt + 60) is None
+     and n.gov_alert(dict(hl=[]), "Adjusting Imports of Ceramic Tableware into the United States", "", "x", _WH, _gt, _gt + 11 * 3600) is None and bool(n.gov_alert(dict(hl=[]), _fs, "", "x", _WH, _gt, _gt + 11 * 3600))),
+    ("class action ads are not news", bool(re.search(n.JUNK, "red cat holdings, inc. (nasdaq: rcat) investors: class - globenewswire"))),
+]
 n.filing_text, n.cap_of = _real[:2]; n.CIK2T.clear(); n.CIK2T.update(_real[2])
 for name, ok in CHECKS:
     fails += not ok
