@@ -114,7 +114,17 @@ GNEWS = ['(Trump OR "White House" OR Bessent) (sign OR veto OR ban OR tariff OR 
          'shares (double OR doubled OR soar OR skyrocket) after', '(TSX OR OTC OR TSXV) shares (surge OR soar OR jump) (miner OR oil OR company)',
          # Dec 31 (copper tariff, 6h40m late): White House trade decisions, also through Google in case its own feed is slow
          '(Trump OR "White House") (tariff OR proclamation OR "Section 232") (copper OR steel OR aluminum OR minerals OR lumber OR semiconductors)',
-         'site:whitehouse.gov (proclamation OR tariff OR imports OR "fact sheet")']   # Dec 22: the WSJ "printing records on paper" miss
+         'site:whitehouse.gov (proclamation OR tariff OR imports OR "fact sheet")',
+         # Dec 31 audit: 44 of 82 kinds of market-moving headlines never reached the radar. One search per kind, big outlets only
+         *[q + " (Reuters OR Bloomberg OR CNBC OR WSJ)" for q in (
+             'FDA (approves OR rejects OR "complete response letter" OR warns)', '("to acquire" OR "to be acquired" OR buyout OR takeover) (billion OR million)',
+             '("equity stake" OR "takes stake" OR "boosts stake") (Pentagon OR Commerce OR Trump OR Nvidia OR Elliott OR Berkshire OR Icahn)', '("short seller" OR "short report")',
+             '("Supreme Court" OR "appeals court" OR judge OR jury) (rules OR strikes OR blocks OR orders) (tariffs OR patent OR company)', '(cuts OR raises OR withdraws) (forecast OR guidance OR outlook)',
+             'CEO ("steps down" OR resigns OR ousted OR fired OR dies)', '(probe OR antitrust OR sues OR "to settle") (company OR shares)', '"files for bankruptcy" OR "Chapter 11" OR "spin off"',
+             'Trump ("Truth Social" OR "executive order" OR "says he will" OR "calls for") (drug OR housing OR banks OR defense OR autos OR "credit card" OR marijuana)',
+             '(mine OR refinery OR smelter OR LNG OR pipeline OR plant) (strike OR halts OR explosion OR fire OR shuts)', '(China OR Iran OR Russia OR Indonesia OR Congo) (bans OR halts OR curbs OR closes) (exports OR Hormuz)',
+             '("Phase 3" OR "late-stage trial") (meets OR fails OR misses OR succeeds)', '(Medicare OR Medicaid) (rates OR payment OR coverage OR cuts)',
+             '(Fed OR inflation OR payrolls) (cuts OR raises OR holds OR unexpectedly OR surprise)')]]   # Dec 22: the WSJ "printing records on paper" miss
 # =============================================================================================
 
 WEBHOOK = os.environ.get("DISCORD_WEBHOOK", "")
@@ -139,6 +149,8 @@ FEEDS = (["https://nvidianews.nvidia.com/releases.xml",
           "https://www.war.gov/DesktopModules/ArticleCS/RSS.ashx?ContentType=400&Site=945&max=10",         # Pentagon contracts, daily ~17:00 ET
           "https://www.fda.gov/about-fda/contact-fda/stay-informed/rss-feeds/press-releases/rss.xml",
           "https://www.whitehouse.gov/news/feed/",
+          "https://www.federalreserve.gov/feeds/press_monetary.xml",                      # Fed decisions, from the Fed
+          "http://www.nasdaqtrader.com/rss.aspx?feed=tradehalts",                         # stocks stopped because news is coming (code T1)
           "https://www.federalregister.gov/api/v1/documents.rss?conditions%5Bagencies%5D%5B%5D=industry-and-security-bureau",   # chip export rules
           # Dec 22: the Business Wire feed above never delivered a headline, so its topic feeds are read too (contracts, military, pharma, FDA)
           "https://feed.businesswire.com/rss/home/?rss=G1QFDERJXkJeGFNSXQ==", "https://feed.businesswire.com/rss/home/?rss=G1QFDERJXkJaF1tWXQ==",
@@ -158,7 +170,7 @@ FEEDS = (["https://nvidianews.nvidia.com/releases.xml",
 # ------------------------- SEC company list: any listed company name/CIK -> ticker -------------------------
 # Dec 19 (WOLF lesson): the radar only knew ~150 names, so "Wolfspeed" was tagged as MU only. Now every SEC-listed
 # company name is recognized. Cached in sec_tickers.json, refreshed weekly from sec.gov.
-SEC_FILE, NAME2T, CIK2T = "sec_tickers.json", {}, {}
+SEC_FILE, NAME2T, CIK2T, SHORT2T = "sec_tickers.json", {}, {}, {}
 SUFFIX = set("inc incorporated corp corporation co company ltd limited plc holdings holding group sa nv ag se lp llc the class a b "
              "de new trust bancorp".split())
 COMMON = set("advance private immersion virginia jacobs series sports funding round placement tomorrow "
@@ -201,7 +213,7 @@ def load_names(entries=None):
             except Exception as e:
                 print("sec list error", e); data = {}
         entries = [(int(v["cik_str"]), v["ticker"], v["title"]) for v in data.values()]
-    first = {}
+    first, order = {}, {}
     for cik, t, title in entries:            # SEC file is roughly largest companies first: keep the first ticker per name
         if "-" in t or not t.isalpha():
             continue
@@ -210,10 +222,14 @@ def load_names(entries=None):
         if len(n) >= 4:
             NAME2T.setdefault(n, t)
             f = n.split()[0]
-            first.setdefault(f, set()).add(t)
+            first.setdefault(f, set()).add(int(cik)); order.setdefault(f, len(order))
     for k in list(NAME2T):                    # Dec 21: one-word company names that are ordinary words never match
         if k in COMMON or k in ("nasdaq", "nyse", "news", "wire"):
             del NAME2T[k]
+    # Dec 31: "Gilead", "Honeywell", "MGM": the first word alone, if only one of the larger companies starts with it and it is not an ordinary word
+    SHORT2T.clear()
+    SHORT2T.update({f: CIK2T[next(iter(c))] for f, c in first.items() if len(c) == 1 and order[f] < 5500 and len(f) >= 5 and f.isalpha()
+                    and f not in COMMON and f not in SUFFIX and f not in NOT_SHORT and not everyday(f)})
 
 
 def sec_ticks(raw):
@@ -304,7 +320,7 @@ def source_label(where):
     w = where.lower()
     if "sec.gov" in w:
         return "🏛️ SEC filing"
-    if re.search(r"(war|fda|whitehouse|ftc|federalregister|commerce|bis|energy|nasa|nrc|cisa|nsa|defense)\.gov", w):
+    if re.search(r"(war|fda|whitehouse|federalreserve|ftc|federalregister|commerce|bis|energy|nasa|nrc|cisa|nsa|defense)\.gov", w):
         return "🏛️ Government"
     if re.search(r"globenewswire|prnewswire|pr newswire|business ?wire|newswire\.com|nvidianews", w):
         return "📄 Press release"
@@ -412,7 +428,7 @@ def first_out(st, title, pub, now):
     st["story"] = [x for x in st.get("story", []) if now - x["t"] < 48 * 3600][-1500:]
     for x in st["story"]:
         o = set(x["w"]); both = len(w & o)
-        if (dk and dk == x["d"]) or (both >= 3 and both >= 0.6 * min(len(w), len(o))):
+        if (dk and dk == x["d"]) or ((not dk or dk == x["d"]) and both >= 3 and both >= 0.6 * min(len(w), len(o))):      # Dec 31: "weighs copper tariff" made "imposes copper tariff" look old
             x["t"] = min(x["t"], pub)
             return x["t"]
     st["story"].append(dict(w=sorted(w), d=dk, t=pub))
@@ -850,7 +866,8 @@ def gov_action(title, summary="", url=""):
         _, topic, tied = headline_ticks(where) if where else ("", "", [])
         if topic and tied and (paper or trade or re.search(DECISIVE, head.lower())):
             return topic, tied
-    return ("trade", []) if trade else None
+    more = news_topic(title) if paper or trade or re.search(DECISIVE, head.lower()) else None       # drugs, cars, lumber, drones, ...
+    return (more[0], more[1]) if more else ("trade", []) if trade else None
 
 
 def gov_seen(st, topic, now, secs):
@@ -858,6 +875,15 @@ def gov_seen(st, topic, now, secs):
     st["gov"] = [g for g in st.get("gov", []) if now - g["t"] < GOV_KEEP]
     parts = set(topic.split(" + "))
     return next((g for g in reversed(st["gov"]) if now - g["t"] < secs and parts & set(g["topic"].split(" + "))), None)
+
+
+EASE = r"\b(lifts?|lifted|suspend(s|ed)?|exempt(s|ed|ion)?|scraps?|scrapped|strikes? down|struck down|blocks?|blocked|overturn(s|ed)?|delay(s|ed)?|paus(es?|ed)|truce|cease ?fire|eas(es|ed)|cuts? tariffs?|removes?|refunds?|reopens?|ends?)\b"
+
+
+def gov_dup(st, topic, title, now):
+    """This decision, whatever the wording, already had its card in the last 20 hours. The opposite decision (tariff lifted after it was imposed) is new."""
+    parts, side = set(topic.split(" + ")), bool(re.search(EASE, title.lower()))
+    return any(now - g["t"] < 20 * 3600 and parts & set(g["topic"].split(" + ")) and bool(re.search(EASE, g["title"].lower())) == side for g in st.get("gov", []))
 
 
 def gov_alert(st, title, summary, link, url, pub, now):
@@ -1508,6 +1534,294 @@ def headline_watch(st, now):
     return posted
 
 
+# ------------------------- BIG NEWS BY KIND (Sako, Dec 31: "catch anything so we won't miss") -------------------------
+# Before this, a headline was posted at once only if it was a rumor, a priced deal or one of a few themes. Everything else waited for a price move (impossible
+# at night) or was thrown away. Now the KIND of event decides. One card per company and kind per 12 hours. Untested as a trading signal: it is a news alert.
+BN_PER_DAY, BN_NIGHT, BN_SAME, BN_MIN_CAP = 30, 10, 12 * 3600, 3e8
+BN_FRESH, BN_FRESH_NIGHT = 2 * 3600, 10 * 3600          # how old a story may be: 2 hours, or 10 while premarket and after-hours are closed
+NOT_SHORT = set("samsung reuters bloomberg nasdaq trump biden china japan korea india israel canada europe france germany brazil mexico russia taiwan california florida "
+                "texas arizona nevada alaska hawaii boston chicago houston denver dallas seattle miami atlanta definitive midcap smallcap analog bullish agility renew inflection activate bitcoin leapfrog stablecoin token perpetuals jackpot pharma gemini wearable regal promis armada catapult marti edison leonardo alexandria "
+                "norfolk burlington buckle resolute inland pantheon karat alkaline carpenter friedman bentley tudor piper viper largo prelude harmonic lingerie denali frazier fulton hillman thayer newbridge london paris berlin tokyo madrid advent elliott fairfax "
+                "berkshire hunter nathan franklin jefferson hamilton madison marathon monarch phoenix trinity mercury apollo saturn jupiter neptune atlas titan orion".split())
+# names people use that are not the start of the SEC name, or are ordinary words. Case matters.
+ALIAS = [(re.compile(rx), t) for rx, t in ((r"\bArm(?:'s|’s)?(?= (?:Holdings|stock|shares|revenue|CEO|to|raises|cuts))|\bArm['’]s", "ARM"), (r"\bEli Lilly|\bLilly\b", "LLY"), (r"\bJ&J\b|Johnson & Johnson", "JNJ"), (r"\bBristol[- ]Myers", "BMY"),
+         (r"\bJPMorgan", "JPM"), (r"\bGoldman\b", "GS"), (r"\bGeneral Motors\b|\bGM\b", "GM"), (r"\bFord\b(?! Foundation)", "F"), (r"\bAT&T\b", "T"), (r"\b3M\b", "MMM"), (r"\bUnitedHealth", "UNH"), (r"\bNovo Nordisk", "NVO"),
+         (r"\bFannie(?: Mae)?\b", "FNMA"), (r"\bFreddie(?: Mac)?\b(?! Mercury)", "FMCC"), (r"\bFreeport(?:-McMoRan|['’]s)", "FCX"), (r"\bTrump Media\b", "DJT"), (r"\bCars\.com\b", "CARS"), (r"\bMcDonald['’]?s\b", "MCD"), (r"\bLowe['’]?s\b", "LOW"),
+         (r"\bSportsman['’]s Warehouse", "SPWH"), (r"\bMGM Resorts\b", "MGM"), (r"^Target\b(?= (?:names|cuts|raises|CEO|to|shares|stock))", "TGT"), (r"\bRTX\b|\bRaytheon\b", "RTX"), (r"\bBoeing\b", "BA"), (r"\bUnder Armour\b", "UAA"), (r"\bDisney\b", "DIS"),
+         (r"\bWalmart\b", "WMT"), (r"\bNike\b", "NKE"), (r"\bPfizer\b", "PFE"), (r"\bMerck\b(?! KGaA)", "MRK"), (r"\bSuper Micro\b|\bSupermicro\b", "SMCI"), (r"\bWarner Bros", "WBD"), (r"\bUPS\b", "UPS"), (r"\bIBM\b", "IBM"), (r"\bAMD\b", "AMD"), (r"\bNRG\b", "NRG"), (r"\bBP\b", "BP"), (r"\bHoneywell\b(?! Aerospace)", "HON"))]
+# topics that only matter when a decision or a shock hits them. Kept apart from LINKS so the price watch and the theme board stay fast.
+NEWS_TOPICS = [
+    ("drugmakers", r"(prescription |branded |imported )*drugs?\b.{0,25}(price|tariff|import)|(tariff|price|dut(y|ies))\w*.{0,30}\b(drugs?|pharma\w*|medicines?)\b|pharmaceuticals?\b|drugmakers|most.favou?red.nation", "LLY PFE MRK BMY ABBV AMGN NVO AZN"),
+    ("health insurers", r"medicare advantage|(medicare|medicaid|aca|obamacare).{0,60}(rate|payment|insurer|cut|subsid|plan)\w*|health insurers?", "UNH HUM CVS ELV CNC MOH OSCR ALHC"),
+    ("copper", r"\bcopper (mines?|mining|smelters?|output|producers?)\b", "FCX TGB GUNN IE HBM SCCO TECK ERO"),
+    ("solar", r"\bsolar\b|polysilicon", "FSLR ENPH SEDG RUN NXT ARRY SHLS CSIQ TE"),
+    ("lithium", r"\blithium\b", "ALB SQM LAC SGML SLI LAR"),
+    ("lumber / homebuilders", r"\blumber\b|\btimber\b|homebuild\w+|housing (market|supply|plan|emergency|starts)|new homes?\b", "DHI LEN PHM TOL KBH WY LPX UFPI"),
+    ("single-family landlords", r"single.family (homes?|rentals?)|institutional (investors?|landlords?|home)", "INVH AMH BX"),
+    ("mortgage", r"mortgage (bonds?|rates?|lenders?|securities)|fannie|freddie", "FNMA FMCC RKT UWMC PFSI OPEN"),
+    ("carmakers", r"\b(cars?|autos?|automakers?|vehicles?|auto parts)\b.{0,40}(tariff|dut(y|ies)|import|mandate|credit|emission)\w*|(tariff|dut(y|ies)|import\w*|credit|emission).{0,40}\b(cars?|autos?|automakers?|vehicles?|auto parts)\b", "GM F STLA TSLA RIVN TM HMC"),
+    ("truck makers", r"\b(heavy(-duty)?|semi)[- ]trucks?\b|\btrucks? (and|tariff|import)", "PCAR CMI OSK ALSN"),
+    ("drones", r"\bdrones?\b|unmanned air", "RCAT AVAV KTOS ONDS UMAC DPRO"),
+    ("robots", r"\brobot(s|ics)?\b(?!axi)|industrial machinery|humanoid", "SYM ROK TER SERV RR PDYN"),
+    ("defense", r"defen[sc]e (budget|spending|contractors?|stocks|companies)|golden dome|missile defen[sc]e|weapons (sale|package|makers?)", "LMT NOC RTX GD LHX HII KTOS AVAV"),
+    ("card lenders", r"credit[- ]cards?\b", "COF SYF AXP V MA"),
+    ("banks", r"\bbanks?\b.{0,30}(fails?|failure|collapse|run\b|seized|capital (rules?|requirements?)|deregulat)|fdic\b.{0,30}(takes|seizes|closes)|(capital rules?|stress tests?).{0,30}\bbanks?\b", "KEY ZION CFG RF FITB WAL JPM BAC"),
+    ("gold miners", r"\bgold\b.{0,30}(record|\$\d,\d{3}|surge|plunge|tumble|crash|tariff)|(tariff|record).{0,25}\bgold\b", "NEM B AEM KGC GFI AU HMY"),
+    ("silver miners", r"\bsilver\b.{0,30}(record|surge|plunge|tumble|crash|soar|tariff)|(tariff|record).{0,25}\bsilver\b", "PAAS AG HL CDE EXK SVM"),
+    ("natural gas / LNG", r"natural gas|\blng\b|arctic blast|gas exports?", "EQT AR EXE RRC LNG VG CRK"),
+    ("shipping", r"red sea|houthis?|suez|panama canal|container (rates|ships?)|freight rates|port (strike|fees)|dockworkers|tankers?\b", "ZIM MATX DAC GSL FRO STNG INSW"),
+    ("chip metals (AXTI's materials)", r"\bgallium\b|\bgermanium\b|indium phosphide|\bindium\b|\btungsten\b", "AXTI TECK UAMY COHR LITE"),
+    ("helium / industrial gases", r"\bhelium\b", "LIN APD"),
+    ("vaccines / outbreaks", r"bird flu|avian flu|outbreak|pandemic|public health emergency|\bmpox\b|\bebola\b|new (covid )?variant|vaccine (mandate|schedule|panel|recommendation)", "MRNA NVAX BNTX EBS SIGA PFE"),
+    ("betting / prediction markets", r"prediction markets?|sports betting|kalshi|polymarket", "DKNG FLUT HOOD PENN CZR"),
+    ("student loans", r"student loans?", "SOFI NAVI NNI"),
+    ("private prisons", r"private prisons?|immigration detention|detention (centers?|facilit)", "GEO CXW"),
+    ("power grid", r"grid emergency|power grid|electricity (prices|auction|demand)|\bpjm\b|\bferc\b", "VST CEG TLN NRG ETN PWR GEV"),
+    ("fertilizer", r"\bfertili[sz]er\b|\bpotash\b", "CF MOS NTR IPI"),
+    ("crops / biofuel", r"\bsoybeans?\b|biofuel|ethanol|renewable fuel", "ADM BG CTVA DE"),
+    ("retailers and importers", r"(strikes? down|struck down|refund|overturn|exempt)\w*.{0,40}tariffs?|global tariffs?|reciprocal tariffs?|tariffs? on (all|every|most) ", "NKE TGT DLTR FIVE W RH LULU BBY"),
+    ("tobacco / vapes", r"\bmenthol\b|\bvapes?\b|e-cigarettes?|nicotine (cap|limit|pouch)", "MO PM BTI TPB"),
+    ("oil", r"\bopec|hormuz|(iran|israel).{0,40}(cease ?fire|strikes?|truce|attack)|oil (facility|field|tanker|sanction)s?|refiner(y|ies)|petroleum reserve", "XOM CVX OXY CNQ SU DAL UAL")]
+# who decides, and what counts as deciding or announcing (a plain "calls for" by the president moved card lenders, so talk by HIM counts too)
+BN_POWER = r"\btrump\b|white house|supreme court|appeals court|\bcourt\b|\bjudge\b|congress|\bsenate\b|\bhouse (votes|passes|approves)|commerce (dep|sec)\w*|treasury|\bbessent\b|\blutnick\b|pentagon|\bfda\b|\bdea\b|\bftc\b|\bfcc\b|\bferc\b|\bepa\b|\bcms\b|medicare|medicaid|\bchina\b|beijing|\bindonesia\b|\bcongo\b|\bchile\b|\brussia\b|\biran\b|\beu\b|\bopec\b|\bopec\+|\bus\b(?= (bans|imposes|to|halts|lifts|orders|launches|strikes|approves))|\bwho\b(?= declares)"
+BN_ACT = (r"\b(impos(es?|ed)|orders(?! (from|for|worth|that|under|on hold))|ordered|sign(s|ed)|bans|banned|halts?|halted|lift(s|ed)|cuts|cutting|caps|directs?|directed|strikes? down|struck down|blocks?|blocked|upholds?|rules (that|against|for|in|on|\w+ (is|are|can|must))|ruled|approv(es?|ed)|rejects?|rejected|declares?|declared|propos(es?|ed)|"
+          r"calls? for|closes?|closed|agree[ds]?|passes|passed|suspends?|suspended|restricts?|curbs (exports?|imports?|sales|shipments)|exempts?|reclassif\w+|seiz(es|ed)|launch(es|ed) (strikes?|attacks?|(an? )?(\w+ )?(probe|investigation|war))|sets|extends|extended|(?<!-)ends|ended|scraps|(says|said) (he|it|the us|us) (will|to|would)|to (impose|ban|buy|cut|end|block|raise|take))\b")
+BN_SHOCK = r"\b(explosion|fire at|shuts?|shut down|halts?|halted|strike at|workers strike|strike hits|mudslide|accident|outage|force majeure|suspends?|attack(s|ed)?|disrupt\w*|closes?|closed|fails?|collapses?|hits? (a )?(new )?(all-time |record )(high|low)?|hits? record|surges?|soars?|plunges?|crash(es)?|tumbles?|output cut)\b"
+BN_NOT = (r"price target|\b(up|down)grad|analysts?\b|initiat\w+ (at|coverage)|\brating\b|here.s (why|what|how)|^(why|how|what|should|is|are|can|will|does|where|when|who (is|are)|which)\b|\?$|stocks? to (buy|watch|own)|in 20[34]\d|years? ago|history of|opinion|explained|explainer|"
+          r"^forget\b|the 10-point|key facts|week in review|daily digest|newsletter|;|#\d|history says|price i.d pay|derailed|senators? (want|push|urge)|pushes\b.{0,20}\bban|trump accounts|funds? needs? to buy|(could|did|do|does|can) not recall|"
+          r"preview|ahead of|what to (know|expect)|\bq&a\b|podcast|webinar|sponsor|charit|foundation\b|scholarship|law (firm|offices)|shareholders? (alert|rights)|class action|deadline|investors? (who|with) loss|market (size|to reach|report|update)|closing bell|stocks making|biggest (stock )?mov|"
+          r"\b(films?|movie|album|nfl|nba|mlb|nhl|world cup|soccer|football|baseball|basketball|celebrity|actor|actress|singer)\b")
+# (kind, label, words, plain sentence, wire release is enough, color)
+KINDS = [
+    ("bust", "BANKRUPTCY", r"files? for (chapter 11|bankruptcy)|chapter 11 (filing|bankruptcy|protection)|bankruptcy protection|going out of business", "The company says it can't pay its debts. Shareholders usually get little or nothing.", True, RED),
+    ("halt", "PRODUCT HALT", r"clinical hold|market withdrawal|withdraws? .{0,30}(drug|product)|\bgrounds?\b.{0,40}(fleet|jets|falcon|737|flights)", "A product or fleet has been stopped.", True, RED),
+    ("fda", "FDA DECISION", r"\bfda\b.{0,60}\b(approv\w+|clear(s|ed|ance)|reject\w*|declin\w+|refus\w+|warn\w*|safety review|complete response|breakthrough|priority review|panel|votes?)\b|complete response letter|\b(receives?|wins?|gets?|granted|secures?)\b.{0,40}\bfda\b.{0,30}(approval|clearance|breakthrough)", "The US drug regulator made a decision. For small drug companies this can be most of what the stock is worth.", True, PURPLE),
+    ("trial", "TRIAL RESULT", r"(phase (2b?|3|ii|iii|2/3)|late.stage|pivotal|mid.stage)\b.{0,80}\b(met|meets?|did not meet|misse[ds]|fail(s|ed)?|positive|succe(eds|ss\w*)|topline|top-line|halt\w*|stops?|discontinu\w+)\b|(positive|negative) top-?line|(did not|fail(s|ed)? to) meet (its |the )?(primary|main)", "A drug trial has results. These can move a small drug stock by half in a day, either way.", True, PURPLE),
+    ("deal", "BUYOUT", r"\bto be (acquired|bought|taken private)|agree[sd]? to (be )?(acquire[d]?|bought|buy)|\bto (acquire|buy)\b(?!.{0,45}\b(shares|back|stock|chips?|the dip|gpus?|bitcoin|airwaves|homes|bonds|power|servers)\b)|\bacquires\b(?!.{0,45}\b(chips?|gpus?|shares|bitcoin|land|property)\b)|takeover (bid|offer)|buyout (offer|deal|bid)|merger agreement|hostile (bid|offer)|rejects? .{0,30}(bid|offer)|all-(cash|stock) deal", "One company is buying another. The company being bought usually jumps to near the offer price at once, so check the price per share.", False, GREEN),
+    ("stake", "BIG STAKE", r"\b(takes?|took|buys?|bought|boosts?|raises?|builds?|discloses?|reveals?|acquires?|to take|taking|gets?)\b.{0,45}\bstake\b|invests? \$?[\d.]+ ?(billion|million|bn|m)\b.{0,20}\bin\b", "A government, big company or well-known investor is buying in. Smaller companies tend to react the most.", False, GREEN),
+    ("short", "SHORT SELLER REPORT", r"short[- ]?seller|short report|(hindenburg|muddy waters|citron|hunterbrook|fuzzy ?panda|gotham city|culper|spruce point|wolfpack|kerrisdale|viceroy|grizzly|iceberg) (research|capital|report|says|alleges|accuses)", "A firm that profits if the stock falls has accused it of something. Not proven. These often drop fast and sometimes bounce back.", False, RED),
+    ("index", "INDEX CHANGE", r"\b(to|will|set to) (join|be added to|enter|replace)\b.{0,40}(s&p|nasdaq-?100|dow jones|russell|midcap)|added to (the )?(s&p|nasdaq-?100|dow)|join(s|ing) (the )?(s&p|nasdaq-?100|dow)|(removed|dropped) from (the )?(s&p|nasdaq-?100|dow)", "Index funds have to buy or sell the stock when this takes effect.", False, GREEN),
+    ("guide", "FORECAST CHANGED", r"\b(cuts?|slash(es)?|lowers?|withdraws?|pulls?|raises?|lifts?|boosts?|hikes?|trims?)\b.{0,50}\b(guidance|forecasts?|outlook|profit view|revenue view|sales target)\b|profit warning|warns? (of|on) .{0,30}(profit|sales|revenue|earnings)", "The company changed what it expects to earn or sell. This often matters more than the last quarter's results.", False, ORANGE),
+    ("ceo", "CEO CHANGE", r"\b(ceo|chief executive)\b.{0,50}\b(steps? down|stepping down|resign\w*|oust\w*|fired|quits?|exits?|depart\w*|dies|dead|retir\w+|replaced|to leave|return(s|ing)?)\b|\b(names?|appoints?|hires?)\b.{0,40}\b(new )?(ceo|chief executive)\b|(ousts?|fires?|replaces?) .{0,20}(ceo|chief executive)", "The person running the company is changing.", False, ORANGE),
+    ("probe", "INVESTIGATION", r"\b(opens?|launch(es)?|begins?|faces?|widens?|under)\b.{0,50}\b(probe|investigation|inquiry)\b|\b(doj|justice department|ftc|sec|eu|china|regulators?|states?|attorney general)\b.{0,20}\b(sues?|charges?|fines?|investigat\w+|probes?)\b|\bfined\b|\bantitrust (suit|lawsuit|case|probe)|\bindict\w+", "Regulators or prosecutors are going after the company. The size of a possible fine is usually unknown at first.", False, RED),
+    ("court", "COURT DECISION", r"\b(court|judge|jury|justices)\b.{0,70}\b(rul(es|ed|ing)|strikes? down|struck|blocks?|orders?|sides? with|upholds?|overturns?|toss(es)?|dismiss(es|ed)?|awards?|finds?|shield(s|ed)?|clears?|reject\w*)\b|\bwins? (appeal|case|ruling|lawsuit|trial)|\bloses? (appeal|case|ruling|lawsuit)", "A court made a decision that touches the company.", False, ORANGE),
+    ("settle", "SETTLEMENT", r"\bto pay\b.{0,40}\b(settle|fine|penalty)|\b(settles?|settlement|to settle)\b.{0,60}(\$|claims|lawsuit|case|suit|probe)|\$[\d.]+ ?(billion|million).{0,30}settlement", "The company is paying to end a legal fight. Check the size against the company's value.", False, ORANGE),
+    ("spin", "BREAKUP", r"\bspin(-|s)? ?off\b|\bto (split|break) (up|into)|\bbreakup\b|separat\w+ into (two|three)|exploring (a )?sale|strategic (review|alternatives)", "The company plans to split up or sell itself or a part.", False, GREEN),
+    ("cyber", "HACK OR OUTAGE", r"hit by (a )?(cyber ?attack|ransomware|hack)|\b(cyber ?attack|ransomware|data breach|hack)\b.{0,30}\b(at|on|hits?|disrupts?|shuts?)\b|\boutage\b|\bbreach(ed)?\b.{0,20}(data|systems|customers)", "Systems are down or data was stolen.", False, RED),
+    ("safety", "RECALL OR ACCIDENT", r"\brecalls?\b.{0,40}\b(vehicles|cars|trucks|suvs|products?|units|million|\d[\d,]+)|\bexplosion\b|\bplant (fire|shutdown)|\bfire (at|shuts)|\bcrash(es)?\b.{0,20}(jet|plane|737|787)|halts? (production|operations|sales|shipments)|mudslide|force majeure|workers (strike|walk out)|strike (at|hits)", "Something broke or stopped. The question is how much of the business is affected and for how long.", False, RED),
+    ("medicare", "PAYMENT RATE", r"\b(cms|medicare|medicaid)\b.{0,60}\b(increas\w+|rais\w+|cuts?|rates?|coverage|covers?|pay(s|ment)?)\b", "The government changed what it pays for this company's product or service.", True, PURPLE),
+    ("contract", "BIG ORDER", r"\b(wins?|won|lands?|secures?|signs?|signed|awarded|inks?|strikes?)\b.{0,60}\b(contract|order|deal|agreement|pact|award)\b", "A new customer or a big order. Check its size against the company's yearly sales.", False, GREEN),
+    ("trump", "TRUMP NAMES A COMPANY", r"\btrump\b(?! accounts| media)(\W+\w+){0,4}\W+(praises?|touts?|slams?|attacks?|threatens?|calls?|demands?|backs?|blasts?|says?|wants?|orders?|urges?)\b", "The president named the company. The jump or drop is often fast and can reverse the same day.", False, ORANGE)]
+BN_MACRO = [("Fed decision", r"\b(fed|federal reserve|fomc)\b.{0,40}\b(cuts?|raises?|hikes?|holds?|leaves?|pauses?|keeps?)\b.{0,30}\b(rates?|steady|unchanged)|federal reserve issues fomc statement|emergency (rate|fed)"),
+            ("inflation report", r"\b(cpi|pce|inflation|consumer prices)\b.{0,60}\b(rose|rises?|fell|falls?|cools?|eases?|accelerat\w+|slows?|jumps?|climbs?|hotter|unexpectedly)\b.{0,60}\b(expected|forecasts?|estimates?|january|february|march|april|may|june|july|august|september|october|november|december)\b"),
+            ("jobs report", r"\b(payrolls|jobs report|economy (added|lost|adds|loses)|unemployment rate)\b.{0,60}\b(rose|rises?|fell|falls?|added|lost|adds|loses|unexpectedly|jumps?|\d+,\d{3})\b")]
+
+
+def find_names(title):
+    """Companies in a headline, also by short name ("Gilead", "Freddie Mac"). Used only together with a kind of event, so a loose match can't post by itself."""
+    t = outlet_off(title)
+    out = [x for rx, x in ALIAS if rx.search(t)]
+    out += [x for x in headline_ticks(title)[0] if x not in out and x not in COINSET]
+    for w in re.findall(r"\b[A-Z][A-Za-z]{4,}\b", t):
+        x = SHORT2T.get(w.lower())
+        if x and x not in out:
+            out.append(x)
+    return out[:4]
+
+
+def news_topic(title):
+    """(topic, tickers) for a decision or a shock: the usual themes first, then the topics that only matter on such a day."""
+    low = outlet_off(title).lower()
+    for n, rx, k in LINKS + NEWS_TOPICS:
+        if n not in ("financial data", "design / 3D", "legal", "tax / accounting", "education", "travel", "business software", "drug discovery") and re.search(rx, low):
+            return n, k.split()
+    return None
+
+
+def big_news(title, summary="", src=""):
+    """What kind of market-moving event is this headline? {kind, label, ticks, topic, plain, wire, color}, or None."""
+    t = outlet_off(title); low = t.lower().strip()
+    if foreign(title) or re.search(JUNK.replace(r"|tokens\b", "").replace("|recalls|", "|" if re.search(r"recalls? .{0,30}(vehicles|cars|trucks|products?|units|million|\d)", low) else "|recalls|"), title.lower().strip()) or re.search(BN_NOT, low) or re.search(LISTY, low) or "reddit" in src or "sec.gov" in src:
+        return None
+    for label, rx in BN_MACRO:
+        if re.search(rx, low) and not re.search(r"\b(could|may|might|expected to|set to|likely|bets?|odds|traders|official|governor|president [a-z]+ says|should|will)\b", low):
+            return dict(kind="macro", label=label.upper(), ticks=["SPY", "QQQ", "IWM"], topic=label, plain="This moves the whole market, not one stock. The first reaction often flips within the hour.", wire=True, color=BLUE)
+    power, act = re.search(BN_POWER, low), re.search(BN_ACT, low)
+    topic = news_topic(title)
+    names = find_names(title)
+    # a decision by a government, or a supply shock, for a whole group
+    talk = re.search(r"\b(weighs?|considers?|mulls?|may|might|could|sources say|reportedly|expected to|urged? to|asks?|debates?)\b", low)
+    if topic and not talk and not re.search(r"\b(wins?|won|awarded|lands|secures)\b", low) and ((power and act) or (re.search(BN_SHOCK, low) and topic[0] in ("copper", "lithium", "oil", "natural gas / LNG", "nuclear", "gold miners", "silver miners", "shipping", "chip metals (AXTI's materials)", "steel / aluminum", "rare earths", "banks", "memory chips"))):
+        own = [x for x in names if x not in topic[1]][:2] if not (power and re.search(r"\btrump|white house|court|congress|china|opec|iran\b", power.group(0))) or topic[0] == "mortgage" else []
+        return dict(kind="topic", label="DECISION" if power and act else "SUPPLY SHOCK", ticks=list(dict.fromkeys(own + topic[1]))[:9], topic=topic[0], wire=False, color=PURPLE if power and act else ORANGE,
+                    plain=f"{'A government or court decision' if power and act else 'A supply problem or a sharp price move'} that touches **{topic[0]}** stocks. The list is the whole group: check who really gains or loses.")
+    if not names:
+        return None
+    for kind, label, rx, plain, wire, color in KINDS:
+        m = re.search(rx, low)
+        if not m or (kind == "probe" and re.search(r"\b(not|no longer|denies|denied|dropp?(s|ed)|discontinued|ends?|closed|cleared)\b", low)) or (kind == "ceo" and "chair of the board" in low):
+            continue
+        if kind in ("guide", "cyber", "bust", "index", "spin", "contract", "trial", "settle", "ceo"):      # the company has to be the one doing it, not a name later in the sentence
+            who = find_names(t[:m.end() + 12])
+            if not who:
+                continue
+            names = who
+        if kind == "deal":                            # "X acquires Y, expands into Apple Ads" is not about Apple
+            names = find_names(t[:m.end()] + re.split(r"[,;:]", t[m.end():])[0])
+            if not names:
+                continue
+        if talk and kind in ("deal", "stake", "contract", "court") and not re.search(r"sources say|reportedly", low):
+            continue
+        if kind == "contract" and money_value(MONEY.search(title)) < 1e8 and not re.search(r"nvidia|openai|anthropic|microsoft|google|amazon|\bmeta\b|apple|spacex|tesla|hyperscaler|data cent|nuclear|pentagon|\barmy\b|\bnavy\b|air force", low):
+            continue
+        if kind == "trump" and not re.search(r"\btrump\b", low[:low.find(m.group(0)) + 6]):
+            continue
+        return dict(kind=kind, label=label, ticks=names, topic="", plain=plain, wire=wire, color=color)
+    return None
+
+
+def big_note(st, title, summary, link, url, pub, now):
+    """Remember a headline that is big news, and count the sites that carry it."""
+    b = big_news(title, summary, url)
+    if not b:
+        return
+    srcl = f"{url} {title.rsplit(' - ', 1)[-1] if ' - ' in title else ''}".lower()
+    tier = 1 if re.search(TIER1, srcl) else 2 if re.search(TIER2, srcl) else 3
+    wire = source_label(srcl).startswith("📄")
+    if wire and not b["wire"] and b["kind"] not in ("deal", "contract", "guide", "ceo", "spin", "settle", "index"):
+        return
+    if b["kind"] == "deal" and re.search(r"\btalks\b|\bnears\b|nearing|sources|people familiar|reportedly|explor\w+|considers?|weighs?|interest in|approach(es|ed)?", title.lower()):
+        b.update(kind="dealtalk", label="BUYOUT TALK", plain="A buyout is being talked about, not signed. If it falls apart the stock usually gives the jump back.", color=ORANGE)
+    if b["kind"] not in ("deal", "topic", "macro"):       # for these two an earlier rumor must not make the real thing look old
+        pub = first_out(st, title, pub, now)
+    key = (b["topic"] + (" (eased)" if re.search(EASE, title.lower()) else "")) if b["topic"] else b["ticks"][0]
+    site = outlet(title, srcl) if "outlet" in globals() else srcl
+    for x in st["bn"]:
+        if x["kind"] == b["kind"] and (x["sent"] or now - x["t"] < 3 * 3600) and (x["key"] == key or (not b["topic"] and set(x["ticks"]) & set(b["ticks"]) and same_story(words(title), set(x["w"]), (key,), (x["key"],)))):
+            if site not in x["sites"]:
+                x["sites"].append(site)
+            x["pub"] = min(x["pub"], pub)
+            if tier < x["tier"] and not x["sent"]:
+                x.update(tier=tier, title=outlet_off(title)[:220], link=link, src=srcl[:160], sum=summary[:2000])
+            return
+    st["bn"].append(dict(kind=b["kind"], key=key, ticks=b["ticks"], topic=b["topic"], label=b["label"], plain=b["plain"], color=b["color"], w=sorted(words(title)), title=outlet_off(title)[:220], link=link, src=srcl[:160],
+                         sum=summary[:2000], tier=tier, wire=wire, sites=[site], pub=pub, t=now, sent=0))
+
+
+BN_RANK = {"dealtalk": 8, "topic": 9, "macro": 9, "deal": 8, "fda": 8, "bust": 8, "stake": 7, "trial": 7, "short": 7, "index": 6, "guide": 6, "court": 6, "trump": 6, "ceo": 5, "probe": 5, "halt": 5, "medicare": 5, "spin": 5, "safety": 4, "cyber": 4, "settle": 4, "contract": 4}
+
+
+BN_SOLID = {"deal", "index", "fda", "bust", "stake", "trial", "short", "topic", "ceo", "contract"}      # facts that are either true or not: two sites are enough
+TIER25 = r"yahoo|benzinga|marketwatch|investing\.com|seeking ?alpha|stocktwits|streetinsider|business insider|insider|globe and mail|quartz|thestreet|barchart|techcrunch|the verge|fortune|forbes|the hill|usa today|the guardian|scmp|south china"
+BN_AGAIN = {"topic": 20 * 3600, "macro": 12 * 3600, "index": 20 * 86400, "deal": 3 * 86400, "trump": 6 * 3600}      # the same company and kind again: a government can reverse itself within hours, an index change is news once
+
+
+def big_ready(st, now, taken=()):
+    """Cards for the stories that are fresh, credible and not posted by another part of the radar. taken = (words, kind) of stories other parts already sent."""
+    st["bn"] = [x for x in st["bn"] if now - x["t"] < 26 * 3600][-600:]
+    closed = closed_until(now) != now
+    out = []
+    for x in sorted(st["bn"], key=lambda x: (-BN_RANK.get(x["kind"], 3), x["tier"], -len(x["sites"]))):
+        if x["sent"] or now - x["t"] > 3 * 3600 or now - x["pub"] > (BN_FRESH_NIGHT if closed else BN_FRESH):
+            continue
+        own = any(t in HOLDINGS for t in x["ticks"]) and x["kind"] != "topic"
+        need = 2 if x["kind"] in BN_SOLID or any(re.search(TIER25, z) for z in x["sites"]) else 3
+        if not (x["tier"] <= 2 or len(x["sites"]) >= need):
+            continue
+        minor = BN_RANK.get(x["kind"], 3) <= 5
+        if not own and (st["bn_n"] >= (BN_PER_DAY * 0.5 if minor else BN_PER_DAY) or (closed and st["bn_night"] >= BN_NIGHT)):
+            continue
+        w = set(x["w"])
+        if any(len(w & k) >= 3 and len(w & k) >= 0.5 * min(len(w), len(k)) and not (kd == "RUMOR" and x["kind"] in ("deal", "topic")) for k, kd in taken) or (x["kind"] == "topic" and gov_dup(st, x["topic"], x["title"], now)):
+            x["sent"] = now; continue
+        st["bn_sent"] = {k: v for k, v in st.get("bn_sent", {}).items() if now - v < 21 * 86400}
+        if now - st["bn_sent"].get(f"{x['key']}|{x['kind']}", 0) < BN_AGAIN.get(x["kind"], 86400):
+            x["sent"] = now; continue
+        if any(y is not x and y["sent"] and now - y["sent"] < BN_SAME and (y["kind"] == x["kind"] or not {x["kind"], y["kind"]} & {"deal", "topic"}) and (not x["topic"] or y["key"] == x["key"]) and same_story(w, set(y["w"]), (x["key"],), (y["key"],)) for y in st["bn"]):
+            x["sent"] = now; continue
+        if len(out) >= 4:
+            break                                     # the rest goes out in the next run, a minute later
+        if x["kind"] not in ("topic", "macro"):
+            caps = {t: cap_of(t) for t in x["ticks"] if t not in WATCH}
+            keep = [t for t in x["ticks"] if t in WATCH or caps[t] >= (2e9 if BN_RANK.get(x["kind"], 3) <= 6 and x["kind"] != "guide" else 1e8 if x["wire"] else BN_MIN_CAP) or (not caps[t] and x["tier"] == 2)]
+            if x["kind"] == "contract" and keep and keep[0] not in WATCH:      # a normal order for a giant is not news
+                m = money_value(MONEY.search(x["title"]))
+                if m and caps.get(keep[0]) and 100 * m / caps[keep[0]] < MIN_DEAL_PCT:
+                    keep = []
+            if not keep:
+                x["sent"] = now; continue
+            x["ticks"] = keep
+        x["sent"] = st["bn_sent"][f"{x['key']}|{x['kind']}"] = now; st["bn_n"] += not own; st["bn_night"] += closed and not own
+        out.append((x, dict(fresh="🆕 **NEW**", ticks=x["ticks"], group=x["kind"] in ("topic", "macro"), title=x["title"], link=x["link"], summ=x["sum"], src=source_label(x["src"]), when=ago(x["pub"], now), tag=x["label"],
+                            plain=x["plain"] + (" Premarket and after-hours trading are closed right now." if closed else ""), policy=x["kind"] == "topic",
+                            read=[f"{len(x['sites'])} source{'s' if len(x['sites']) > 1 else ''}", "Posted for the news itself, not for a price move"], color=x["color"])))
+    return out
+
+
+# ---- stocks stopped by Nasdaq because news is coming ----
+def halt_card(e, now):
+    """One entry of Nasdaq's halt list -> card, only for code T1 (news pending) and companies worth $100M+."""
+    sym = str(e.get("ndaq_issuesymbol") or e.get("title", "")).strip().upper()
+    code = str(e.get("ndaq_reasoncode") or "").strip().upper() or next(iter(re.findall(r"\bT1\b", re.sub(r"<[^>]+>", " ", e.get("summary", "")))), "")
+    name = str(e.get("ndaq_issuename") or "")
+    if code != "T1" or not re.fullmatch(r"[A-Z]{1,5}", sym) or re.search(r"acquisition|warrant|\bunits?\b|\betf\b|\bfund\b", name.lower()):
+        return None
+    when = str(e.get("ndaq_haltdate") or ""), str(e.get("ndaq_halttime") or "")[:5]
+    today = dt.datetime.fromtimestamp(now, dt.timezone(dt.timedelta(hours=-5))).strftime("%m/%d/%Y")
+    if when[0] and when[0] != today or str(e.get("ndaq_resumptiontradetime") or "").strip():
+        return None
+    if sym not in WATCH and cap_of(sym) < 1e8:
+        return None
+    return dict(fresh="🔥 **HAPPENING NOW**", ticks=[sym], title=f"{name.title() or sym}: trading stopped, news is coming", link="https://www.nasdaqtrader.com/trader.aspx?id=TradeHalts", summ="", what=" ", src="⏸️ Exchange", when=f"{when[1]} ET" if when[1] else "", tag="HALTED, NEWS PENDING",
+                plain="The exchange stopped trading because the company is about to release important news. It can be good or bad (a buyout, a trial result, a problem). Nobody can trade it until it reopens, and it can reopen far from the last price.", read=["Direction unknown until the news is out"], color=ORANGE)
+
+
+# ---- premarket: groups already moving together before the open (copper, Dec 31: up 11-17% at 8:00, first group alert at 9:47) ----
+EARLY_EVERY, EARLY_PCT = 1500, 4.0
+
+
+def early_groups(mv):
+    """mv: {ticker: % vs the last close}. {topic: [(ticker, %)]} where 3+ stocks and at least half of the group moved the same way."""
+    out = {}
+    for n, _, k in LINKS + NEWS_TOPICS:
+        g = [(t, mv[t]) for t in dict.fromkeys(k.split()) if mv.get(t) is not None and t not in COINSET]
+        for sign in (1, -1):
+            hit = sorted((x for x in g if x[1] * sign >= EARLY_PCT), key=lambda x: -abs(x[1]))
+            if len(hit) >= 3 and len(hit) * 2 >= len(g) and not any({t for t, _ in hit} <= {t for t, _ in v} for v in out.values()):
+                out.setdefault(n, hit)
+    return out
+
+
+def early_scan(st, now):
+    import yfinance as yf
+    et = dt.datetime.fromtimestamp(now, dt.timezone(dt.timedelta(hours=-5)))
+    if closed_until(now) != now or not (4, 10) <= (et.hour, et.minute) <= (9, 25) or now - st.get("early_t", 0) < EARLY_EVERY:
+        return 0
+    st["early_t"] = now
+    names = sorted({t for _, _, k in LINKS + NEWS_TOPICS for t in k.split() if t not in COINSET})
+    c = yf.download(names + ["SPY"], period="5d", interval="15m", prepost=True, progress=False, auto_adjust=False)["Close"]
+    mv = {}
+    for t in names:
+        if t in c:
+            v = c[t].dropna()
+            old = [p for x, p in zip(v.index.tz_convert("America/New_York"), v) if x.date() < et.date() and (x.hour, x.minute) < (16, 0)]
+            if len(v) and old and now - v.index[-1].timestamp() < 3600:
+                mv[t] = 100 * (float(v.iloc[-1]) / float(old[-1]) - 1)
+    n = 0
+    st["scanned"] = {k: v for k, v in st.get("scanned", {}).items() if now - v < 30 * 3600}
+    print("premarket groups:", len(mv), "priced")
+    for name, g in sorted(early_groups(mv).items(), key=lambda x: -len(x[1])):
+        if now - st["scanned"].get(name, 0) < 14 * 3600 or n >= 3:
+            continue
+        st["scanned"][name] = now; n += 1
+        h, up = topic_headline(st, name, now), g[0][1] > 0
+        send(dict(ticks=[t for t, _ in g[:8]], group=True, title=h["title"] if h else f"{len(g)} {name} stocks are {'up' if up else 'down'} together before the open", link=h["link"] if h else f"https://finance.yahoo.com/quote/{g[0][0]}",
+                  summ=h.get("sum", "") if h else "", fresh="🔥 **HAPPENING NOW**", src="Premarket scan", when=name, tag="GROUP MOVING", plain=f"{len(g)} {name} stocks are {'up' if up else 'down'} {EARLY_PCT:.0f}% or more before the market opens. "
+                  + ("The headline above may be the reason." if h else "I found no headline yet, so look for one shared cause."), extra=[("Premarket", "\n".join(f"{'📈' if p > 0 else '📉'} **{t}** {p:+.1f}%" for t, p in g[:9]))],
+                  read=["Premarket trading is thin, so prices jump around"], color=GREEN if up else RED), THEME_HOOK)
+    return n
+
+
 # ------------------------- VOLUME SPIKE (Sako, Dec 22: a mover alert is fine when volume is exploding, like CYPH) -------------------------
 # Reads Yahoo's market-wide screener about once a minute, keeps the last 10 minutes of price + volume per stock, and posts the moment
 # trading runs at many times its normal speed while the price is still going the same way. Works for any US stock.
@@ -1654,6 +1968,7 @@ def topic_headline(st, topic, now):
     best = max(hs, key=lambda x: x[:2])[2] if hs else None
     if not best or not re.search(DECISIVE, best["title"].lower()):       # Dec 31: "no headline" for copper, 5 hours after we posted the tariff ourselves
         g = gov_seen(st, topic, now, GOV_KEEP)
+        g = g or next((dict(title=x["title"], link=x["link"], pub=x["pub"], topic=x["topic"]) for x in reversed(st.get("bn", [])) if x["topic"] == topic and now - x["t"] < GOV_KEEP), None)
         if g:
             return next((h for h in st["hl"] if h["title"] == g["title"]), None) or dict(title=g["title"], link=g["link"], sum="", pub=g["pub"], n=1, tier=1, topic=g["topic"], tied=[], named=[])
     return best
@@ -1926,7 +2241,7 @@ def sec_filing(e):
         if not mine:
             if i in SEC_BIG and cap >= 2e9:
                 pass
-            elif i == "1.01" and cap >= 1e8 and 10 <= pct <= 1000 and amt >= 2.5e7 and not re.search(LOAN, body, re.I):
+            elif i == "1.01" and cap >= 1e8 and (10 <= pct <= 1000 and amt >= 2.5e7 or cap >= 2e9 and 3 <= pct <= 1000 and amt >= 2.5e8) and not re.search(LOAN, body, re.I):
                 pass
             else:
                 continue
@@ -2594,7 +2909,7 @@ def theme_scan(st, now):
     up = [x for x in r["quotes"] if x["symbol"].isalpha() and not (len(x["symbol"]) == 5 and x["symbol"][-1] in "WRU") and x.get("quoteType", "EQUITY") == "EQUITY"
           and (x.get("regularMarketPrice") or 0) * (x.get("regularMarketVolume") or 0) >= SCAN_USD
           and dt.datetime.fromtimestamp(x.get("regularMarketTime") or 0, et.tzinfo).date() == et.date()]
-    topics, inds = {t: n for n, _, k in reversed(LINKS) for t in k.split()}, st.setdefault("ind", {})
+    topics, inds = {t: n for n, _, k in reversed(LINKS + NEWS_TOPICS) for t in k.split()}, st.setdefault("ind", {})
     for x in [x for x in up if x["symbol"] not in topics and x["symbol"] not in inds][:40]:
         try:
             inds[x["symbol"]] = yf.Ticker(x["symbol"]).info.get("industry") or ""
@@ -2709,6 +3024,20 @@ def ping(ticks):
     return f"<@{PING_USER_ID}> " if PING_USER_ID and any(t in HOLDINGS for t in ticks) else ""
 
 
+def fetch(url):
+    try:
+        return url, requests.get(url, headers={"User-Agent": SEC_UA if "sec.gov" in url else "Mozilla/5.0 news-radar", "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml, */*"}, timeout=20)
+    except Exception as e:
+        return url, e
+
+
+def fetch_all(urls):
+    """Dec 31: 4 feeds at a time instead of one after the other, so the extra searches don't slow the radar down. Same order as before."""
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(4) as pool:
+        yield from pool.map(fetch, urls)
+
+
 def main():
     load_names()
     st = {"seen": [], "posted": [], "movers": {}, "day": "", "count": 0, "heads": {}}
@@ -2722,8 +3051,8 @@ def main():
     if st["day"] != today:
         st.update(day=today, count=0, night=0, news=0, orig=0, earned=[], moves=0, movers={}, vip={})
     if st.get("lab_day") != today:
-        st.update(lab_day=today, coin_n=0, spike_n=0, spiked=[], want={}, ai_n=0, hl_n=0, hunt_n=0, ev_n=0, big_n=0, play_n=0)
-    for k0, v0 in (("ev", {}), ("ev_base", {}), ("ev_sent", {}), ("ev_n", 0), ("big", []), ("big_seen", {}), ("big_n", 0), ("plays", []), ("play_log", []), ("play_n", 0), ("ai_hits", {}), ("gh", {}), ("hl", []), ("hl_done", {}), ("coins", {}), ("sec_q", []), ("rates", {}), ("story", []), ("own_day", {}), ("hot", {}), ("dropped", {}), ("earned", []), ("earn_wait", []), ("feed_ok", {}), ("feed_err", {}), ("orig", 0), ("coin_n", 0), ("spike_n", 0), ("spiked", []), ("want", {}), ("hl_n", 0), ("hunt_n", 0), ("hunted", {}), ("buzz", {}), ("lex", {}), ("looked", {}), ("night", 0), ("news", 0), ("moves", 0), ("vip", {})):
+        st.update(lab_day=today, bn_n=0, bn_night=0, halt_n=0, coin_n=0, spike_n=0, spiked=[], want={}, ai_n=0, hl_n=0, hunt_n=0, ev_n=0, big_n=0, play_n=0)
+    for k0, v0 in (("bn", []), ("bn_n", 0), ("bn_night", 0), ("halt_n", 0), ("ev", {}), ("ev_base", {}), ("ev_sent", {}), ("ev_n", 0), ("big", []), ("big_seen", {}), ("big_n", 0), ("plays", []), ("play_log", []), ("play_n", 0), ("ai_hits", {}), ("gh", {}), ("hl", []), ("hl_done", {}), ("coins", {}), ("sec_q", []), ("rates", {}), ("story", []), ("own_day", {}), ("hot", {}), ("dropped", {}), ("earned", []), ("earn_wait", []), ("feed_ok", {}), ("feed_err", {}), ("orig", 0), ("coin_n", 0), ("spike_n", 0), ("spiked", []), ("want", {}), ("hl_n", 0), ("hunt_n", 0), ("hunted", {}), ("buzz", {}), ("lex", {}), ("looked", {}), ("night", 0), ("news", 0), ("moves", 0), ("vip", {})):
         st.setdefault(k0, v0)
     st["posted"] = [p for p in st["posted"] if now - p["t"] < 24 * 3600]
     spike_watch(st, now)                           # first, before the feeds: speed matters most here
@@ -2734,13 +3063,11 @@ def main():
     # 1) collect + classify + group into stories
     gov_cards = []
     stories = []                                   # [classification, words, key, n_sources, link]
-    for url in FEEDS:
-        if not slow and not re.search(r"sec\.gov|globenewswire|prnewswire|businesswire|newswire\.com|nvidianews|war\.gov|fda\.gov|whitehouse", url):
-            continue
+    due = [url for url in FEEDS if slow or re.search(r"sec\.gov|globenewswire|prnewswire|businesswire|newswire\.com|nvidianews|war\.gov|fda\.gov|whitehouse|federalreserve\.gov|nasdaqtrader", url)]
+    for url, r in fetch_all(due):
         try:
-            hdr = {"User-Agent": SEC_UA if "sec.gov" in url else "Mozilla/5.0 news-radar"}
-            hdr["Accept"] = "application/rss+xml, application/atom+xml, application/xml, text/xml, */*"
-            r = requests.get(url, headers=hdr, timeout=20)
+            if isinstance(r, Exception):
+                raise r
             feed = feedparser.parse(r.content)
             st["feed_err"][url] = "" if feed.entries else f"HTTP {r.status_code}" + (": " + " ".join(re.sub(r"<[^>]+>", " ", re.sub(r"(?is)<(style|script).*?</\1>", "", r.text)).split())[:90] if "sec.gov" in url else "") if r.status_code != 200 else "empty"
             if r.status_code != 200:
@@ -2750,6 +3077,19 @@ def main():
             print("feed error", url, e); continue
         if feed.entries or feed.feed.get("title"):       # a quiet feed is not a broken one
             st["feed_ok"][url] = now
+        if "nasdaqtrader" in url:
+            for e in feed.entries[:60]:                # every entry has the same link, so the key is stock + time
+                key = hashlib.sha1(f"halt {e.get('title', '')} {e.get('ndaq_haltdate', '')} {e.get('ndaq_halttime', '')}".encode()).hexdigest()
+                if key in seen:
+                    continue
+                seen.add(key); seen_order.append(key)
+                try:
+                    card = None if first_run else halt_card(e, now)
+                    if card and st["halt_n"] < 12:
+                        st["halt_n"] += 1; gov_cards.append(card)
+                except Exception as ex:
+                    print("halt error", str(ex)[:120])
+            continue
         official = "sec.gov" in url or "war.gov" in url
         for e in feed.entries[:100 if official else 60]:
             key = hashlib.sha1((e.get("link") or e.get("title", "")).encode()).hexdigest()
@@ -2770,6 +3110,11 @@ def main():
                         gov_cards.append(card)
                 except Exception as ex:
                     print("white house error", str(ex)[:120])
+            if p0 and not first_run and fresh(e, now, 10) and not white_house(e.get("title", ""), url):
+                try:
+                    big_note(st, e.get("title", ""), re.sub("<[^>]+>", " ", e.get("summary", "")), e.get("link", ""), url, calendar.timegm(p0), now)
+                except Exception as ex:
+                    print("big news error", str(ex)[:120])
             if fresh(e, now):
                 buzz_note(st, e.get("title", ""), url, now)
                 note_ai(st, e.get("title", ""), e.get("link", ""), url, now)
@@ -2823,9 +3168,11 @@ def main():
     alerts += [(40, card, None, None, None, "vip") for card in gov_cards]
     # 4) SCOOP alerts: credible early stories, posted before the stock moves
     for c, w, k, n, link in stories:
+        if c["kind"] == "THEME" and not c["tick"] and (big_news(c["title"], "", link) or {}).get("kind") == "cyber":
+            continue                                    # the company that was hacked is the news: big_ready() has it
         if c["kind"] in ("THEME", "RUMOR") and not c["tick"]:
             topic = headline_ticks(c["title"])[1]
-            if topic and gov_seen(st, topic, now, GOV_SAME):
+            if topic and gov_dup(st, topic, c["title"], now):
                 continue                                # the White House card for this is already out
             st["topic_t"] = {x: v for x, v in st.get("topic_t", {}).items() if now - v < 12 * 3600}
             if topic in st["topic_t"] and not (re.search(DECISIVE, c["title"].lower()) and now - st["topic_t"][topic] > 600):
@@ -2854,6 +3201,15 @@ def main():
                               and re.search(r"\b(pass(es|ed)?|signs?|signed|vetoe?[sd]?|approves?)\b", c["title"].lower()) else 0),
                            eli5_scoop(c, n, link),
                            (w, k, c["tick"], c["title"]), None, None, "orig" if original(c) else "news"))
+
+    # 4b) BIG NEWS BY KIND: whatever the older rules did not take
+    try:
+        mine = set(BN_RANK)                             # cards this part sent itself are compared inside big_ready()
+        taken = [(set(p["w"]), p["k"][1]) for p in st["posted"] if p["k"][1] not in mine] + [(a[2][0], a[2][1][1]) for a in alerts if a[2]] + [(set(h["w"]), "") for h in st["hl"] if h.get("shown")] + [(words(c["title"]), "") for c in gov_cards]
+        for x, card in big_ready(st, now, taken):
+            alerts.append((30, card, (set(x["w"]), (x["key"], x["kind"]), x["ticks"] if not x["topic"] else [], x["title"]), None, None, "vip"))
+    except Exception as e:
+        print("big news error", str(e)[:160])
 
     # 5) post within budgets
     et = dt.datetime.utcnow() - dt.timedelta(hours=5)
@@ -2891,6 +3247,10 @@ def main():
         lab_watch(st, now, today)
     except Exception as e:
         print("lab/coin error", str(e)[:120])
+    try:
+        early_scan(st, now)                        # groups moving together before the open
+    except Exception as e:
+        print("premarket scan error", str(e)[:160])
     try:
         theme_scan(st, now)                        # new groups, every 30 minutes
     except Exception as e:

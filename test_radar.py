@@ -344,7 +344,7 @@ _pr = "Further Strengthening Actions Taken to Adjust Imports of Copper into the 
 _g1 = dict(hl=[]); _c1 = n.gov_alert(_g1, _fs, "", "x", _WH, _gt, _gt + 60)
 _g2 = dict(hl=[]); _c2 = n.gov_alert(_g2, _pr, "", "x", _WH, _gt, _gt + 60)
 _g3 = dict(hl=[]); _c3 = n.gov_alert(_g3, _fs + " - The White House (.gov)", "", "x", GNEWS, _gt, _gt + 300)
-_g4 = dict(hl=[]); _c4 = n.gov_alert(_g4, "Adjusting Imports of Timber and Lumber into the United States", "", "x", _WH, _gt, _gt + 60)
+_g4 = dict(hl=[]); _c4 = n.gov_alert(_g4, "Adjusting Imports of Ceramic Tableware into the United States", "", "x", _WH, _gt, _gt + 60)
 _COP = {"FCX", "TGB", "IE", "HBM", "GUNN"}
 CHECKS += [
     ("White House copper fact sheet: card at once, at night, with the whole group", bool(_c1) and _COP <= set(_c1["ticks"]) and _c1["group"] and "closed right now" in _c1["plain"]),
@@ -361,6 +361,138 @@ CHECKS += [
      and not n.headline_ticks("Marvell Introduces Active Electrical Cable Product Line to Extend Copper Reach for AI")[1]),
     ("copper names are one theme in the scan", set(n.group_up([("TGB", 23, "copper", ""), ("IE", 17, "copper", ""), ("HBM", 11, "copper", "")])) == {"copper"}),
 ]
+# Dec 31: every kind of news that moves stocks. (kind, headline, source, a ticker that must be on the card, or "any"). Before: 4 of 82 posted at once.
+import json as _json
+_keep = dict(n.CIK2T), dict(n.NAME2T), dict(n.SHORT2T)
+n.CIK2T.clear(); n.NAME2T.clear()
+n.load_names([(int(v["cik_str"]), v["ticker"], v["title"]) for v in _json.load(open("sec_tickers.json")).values()])
+G, W, P, WH = "news.google.com", "globenewswire", "prnewswire", _WH
+KINDCASES = [
+("tariff","Adjusting Imports of Pharmaceuticals and Pharmaceutical Ingredients into the United States",WH,"LLY"),
+("tariff","Trump imposes 100% tariff on imported branded drugs - Reuters",G,"LLY"),
+("tariff","Trump signs proclamation imposing tariffs on polysilicon and solar modules - Reuters",G,"FSLR"),
+("tariff","Trump imposes tariffs on robotics and industrial machinery imports - Bloomberg",G,"SYM"),
+("tariff","Trump imposes 25% tariff on heavy trucks - CNBC",G,"PCAR"),
+("tariff","Trump orders tariffs on lumber and furniture imports - Reuters",G,"WY"),
+("tariff","Trump imposes 25% tariff on imported cars - Reuters",G,"GM"),
+("tariff","White House imposes ban on foreign-made drones - Reuters",G,"RCAT"),
+("court","Supreme Court strikes down Trump's global tariffs - Reuters",G,"any"),
+("court","Appeals court rules Moderna is shielded from $1.3 billion Covid vaccine patent payment - Reuters",G,"MRNA"),
+("court","Judge rules paid access to Trump's Truth Social posts likely unconstitutional - Bloomberg",G,"DJT"),
+("stake","Trump administration takes 10% stake in Trilogy Metals - Reuters",G,"TMQ"),
+("stake","US government to take equity stake in GlobalFoundries - WSJ",G,"GFS"),
+("stake","Pentagon takes $400 million stake in MP Materials - CNBC",G,"MP"),
+("stake","Trump administration in talks to take stake in Lithium Americas, sources say - Reuters",G,"LAC"),
+("fda","FDA approves Gilead's new treatment for blood cancer - Reuters",G,"GILD"),
+("fda","Capricor Receives Complete Response Letter from FDA",W,"CAPR"),
+("fda","FDA begins safety review of LED face masks sold by SharkNinja - CNBC",G,"SN"),
+("trial","Annexon Announces Phase 3 Trial Did Not Meet Primary Endpoint",W,"ANNX"),
+("trial","Immunome Announces Positive Topline Results from Phase 3 Trial",W,"IMNM"),
+("m&a","Capital One to acquire Cars.com - Reuters",G,"CARS"),
+("m&a","Samsung agrees to acquire Modexus for $14 billion - Bloomberg",G,"MOD"),
+("m&a","Definitive Healthcare Agrees to Be Acquired by Advent for $1.15 per share",W,"DH"),
+("m&a","Sportsman's Warehouse agrees to be bought by Great American Outdoors Group - Reuters",G,"SPWH"),
+("short","Hunterbrook short report says SoftBank is inflating Arm's revenue - CNBC",G,"ARM"),
+("short","Short seller Gotham City Research accuses Carvana of inflating profits - Bloomberg",G,"CVNA"),
+("index","IonQ to join S&P MidCap 400 - CNBC",G,"IONQ"),
+("index","Carvana set to join S&P 500 - Reuters",G,"CVNA"),
+("holder","Prem Watsa's Fairfax boosts stake in Under Armour - CNBC",G,"UAA"),
+("holder","Elliott takes $4 billion stake in PepsiCo - WSJ",G,"PEP"),
+("holder","Berkshire Hathaway discloses new stake in Alphabet - CNBC",G,"GOOG"),
+("holder","Nvidia takes stake in Nokia - Reuters",G,"NOK"),
+("guide","MillerKnoll cuts fiscal 2027 guidance - Reuters",G,"MLKN"),
+("guide","Oracle raises full-year revenue forecast on AI demand - Reuters",G,"ORCL"),
+("ceo","Intel CEO steps down - Reuters",G,"INTC"),
+("ceo","Target names new CEO - CNBC",G,"TGT"),
+("medicare","CMS Increases Medicare Payment Rate for Lucid Diagnostics' EsoGuard to $2,089 per Test",P,"LUCD"),
+("medicare","Medicare proposes flat payment rates for insurers in 2028 - Reuters",G,"UNH"),
+("medicare","Trump signs order cutting prescription drug prices - Reuters",G,"LLY"),
+("power","NRG signs 15-year power deal with AI data center operator - Reuters",G,"NRG"),
+("power","Meta signs 20-year nuclear power deal with Vistra - Bloomberg",G,"VST"),
+("trump","Trump praises Intel in Truth Social post - CNBC",G,"INTC"),
+("trump","Trump says he will ban institutional investors from buying single-family homes - Reuters",G,"INVH"),
+("trump","Trump calls for 10% cap on credit card interest rates - CNBC",G,"COF"),
+("trump","Trump proposes $1.5 trillion defense budget - Reuters",G,"LMT"),
+("trump","Trump orders defense contractors to halt buybacks - Reuters",G,"LMT"),
+("trump","Trump signs executive order reclassifying marijuana - Reuters",G,"TLRY"),
+("trump","Trump says US to buy bitcoin for strategic reserve - Bloomberg",G,"MSTR"),
+("settle","Snap to pay up to $500 million to settle teen safety claims - Reuters",G,"SNAP"),
+("probe","Justice Department opens antitrust probe into UnitedHealth - WSJ",G,"UNH"),
+("probe","China opens antitrust investigation into Qualcomm - Reuters",G,"QCOM"),
+("geo","Iran closes Strait of Hormuz - Reuters",G,"XOM"),
+("geo","OPEC+ agrees to surprise output cut - Reuters",G,"XOM"),
+("geo","Israel and Iran agree to ceasefire - Reuters",G,"any"),
+("geo","China halts exports of gallium and germanium - Bloomberg",G,"AXTI"),
+("geo","China bans exports of helium - Reuters",G,"any"),
+("health","WHO declares bird flu outbreak a public health emergency - Reuters",G,"MRNA"),
+("cyber","CrowdStrike outage hits airlines worldwide - Reuters",G,"CRWD"),
+("cyber","MGM Resorts hit by cyberattack - Reuters",G,"MGM"),
+("fed","Fed cuts rates by half a point in surprise move - CNBC",G,"any"),
+("fed","Inflation rises more than expected in December, CPI shows - CNBC",G,"any"),
+("bank","Regional bank fails, FDIC takes over - Reuters",G,"ZION"),
+("bust","JetBlue files for bankruptcy - Reuters",G,"JBLU"),
+("spin","Honeywell to spin off aerospace unit - Reuters",G,"HON"),
+("buyback","Travelzoo Announces Share Repurchase Program",W,"TZOO"),
+("ai","Anthropic launches tool that automates legal work - Bloomberg",G,"TRI"),
+("ai","OpenAI signs $10 billion computing deal with Cerebras - Bloomberg",G,"CBRS"),
+("ai","OpenAI to buy chips from AMD in multibillion-dollar deal - WSJ",G,"AMD"),
+("recall","Tesla recalls 2 million vehicles - Reuters",G,"TSLA"),
+("disaster","Explosion shuts Freeport LNG export plant - Reuters",G,"LNG"),
+("disaster","Mudslide halts production at Freeport's Grasberg copper mine - Reuters",G,"FCX"),
+("strike","Workers strike at Escondida, world's largest copper mine - Reuters",G,"FCX"),
+("housing","Trump directs Fannie and Freddie to buy $200 billion in mortgage bonds - Reuters",G,"RKT"),
+("fannie","Trump says he will take Fannie Mae and Freddie Mac public - Reuters",G,"FNMA"),
+("space","FAA grounds SpaceX Falcon 9 after failure - Reuters",G,"any"),
+("space","Rocket Lab wins $816 million Space Force contract - CNBC",G,"RKLB"),
+("lithium","CATL halts production at major lithium mine - Bloomberg",G,"ALB"),
+("gold","Gold hits record $5,000 an ounce - Reuters",G,"NEM"),
+("silver","Silver surges to record high above $100 - Bloomberg",G,"AG"),
+("natgas","Natural gas prices surge on Arctic blast - Reuters",G,"EQT"),
+("uranium","US bans Russian uranium imports - Reuters",G,"CCJ"),
+("shipping","Houthis attack ship in Red Sea - Reuters",G,"ZIM"),
+]
+def _instant(t, src, want):
+    g, c = n.gov_action(t, "", src), n.classify(t, "", src)
+    b = n.big_news(t, "", src)
+    got = list(g[1]) if g else []
+    got += (c["tick"] or n.headline_ticks(t)[2]) if c and n.is_scoop(c, 1) else []
+    got += b["ticks"] if b else []
+    return bool(got) if want == "any" else want in got
+_miss = [t for _, t, src, want in KINDCASES if not _instant(t, src, want)]
+QUIET = ["Trump weighs new copper tariff, sources say - Reuters", "Is Nvidia stock a buy after the FDA news? - CNBC", "Why Moderna shares jumped today - CNBC", "Goldman Sachs raises price target on Tesla to $400 - CNBC",
+         "Stocks making the biggest moves premarket: Nvidia, Tesla - CNBC", "Fed official says rates should stay high - Reuters", "Jefferies cuts Nike to hold - CNBC", "Judge rules in celebrity divorce case - CNN",
+         "Gold prices steady ahead of Fed decision - Reuters", "Ford recalls the history of the Mustang - CNN", "China launches satellite - Reuters", "Nike signs LeBron James to lifetime deal - CNBC", "How Boeing lost its way - WSJ",
+         "Trump signs bill naming post office - Reuters", "Jensen Huang said 'I do not recall' 138 times in Nvidia spy-probe testimony - CNBC", "Dell urges parents to claim Trump Accounts - CNBC", "SEC investigation of Arqit discontinued without enforcement action - Reuters"]
+_loud = [t for t in QUIET if n.big_news(t, "", G)]
+def _bn():
+    return dict(bn=[], bn_n=0, bn_night=0, hl=[], gov=[], story=[])
+_cap, n.cap_of = n.cap_of, lambda t: 5e9
+_b1 = _bn(); n.big_note(_b1, "Trump weighs copper tariff, sources say - Reuters", "", "a", G, _gt - 7200, _gt - 7100); n.first_out(_b1, "Trump weighs copper tariff, sources say - Reuters", _gt - 7200, _gt - 7100)
+n.big_note(_b1, "Trump imposes copper tariff - Reuters", "", "b", G, _gt, _gt + 60); _r1 = n.big_ready(_b1, _gt + 60)
+n.big_note(_b1, "Trump orders 15% duty on imports of refined copper - Bloomberg", "", "c", G, _gt + 7200, _gt + 7260); _r2 = n.big_ready(_b1, _gt + 7260)
+n.big_note(_b1, "Trump lifts copper import tariff - Reuters", "", "d", G, _gt + 9000, _gt + 9060); _r3 = n.big_ready(_b1, _gt + 9060)
+_b2 = _bn(); n.big_note(_b2, "Samsung in talks to acquire Modexus, sources say - Reuters", "", "a", G, _gt, _gt + 60); _s1 = n.big_ready(_b2, _gt + 60)
+n.big_note(_b2, "Samsung to acquire Modexus for $14.5 billion - Reuters", "", "b", G, _gt + 7200, _gt + 7260); _s2 = n.big_ready(_b2, _gt + 7260)
+_b3 = _bn(); n.big_note(_b3, "FDA approves Gilead's new treatment for blood cancer - Small Blog", "", "a", G, _gt, _gt + 60); _u1 = n.big_ready(_b3, _gt + 60)
+n.big_note(_b3, "Gilead's blood cancer treatment approved by FDA... FDA approves drug - Yahoo Finance", "", "b", G, _gt + 100, _gt + 160); _u2 = n.big_ready(_b3, _gt + 160)
+_day = 1798729200.0      # Thu Dec 31 2026 10:00 ET
+_h = lambda **k: dict(dict(title="GRAL", ndaq_issuesymbol="GRAL", ndaq_issuename="GRAIL, Inc.", ndaq_reasoncode="T1", ndaq_haltdate="12/31/2026", ndaq_halttime="09:55:00", ndaq_resumptiontradetime=""), **k)
+_eg = n.early_groups({"FCX": 9, "TGB": 17, "GUNN": 14, "IE": 15, "HBM": 11, "SCCO": 7, "TECK": 6, "ERO": 9, "LLY": 5, "PFE": 0.1, "MRK": 0, "BMY": 0, "ABBV": 0})
+CHECKS += [
+    (f"kinds of news: {len(KINDCASES) - len(_miss)} of {len(KINDCASES)} post at once (missing: {[m[:40] for m in _miss]})", len(_miss) <= 5),
+    (f"ordinary headlines stay quiet {_loud}", not _loud),
+    ("a rumor first does not hide the real decision", [x["title"] for x, _ in _r1] == ["Trump imposes copper tariff"]),
+    ("the same decision in other words is not posted again, the opposite one is", not _r2 and [x["title"] for x, _ in _r3] == ["Trump lifts copper import tariff"]),
+    ("buyout talk, then the signed deal: two cards", [x["kind"] for x, _ in _s1 + _s2] == ["dealtalk", "deal"]),
+    ("a small blog alone waits, a second site releases it", not _u1 and len(_u2) == 1),
+    ("halt for news is posted, volatility pauses, old halts and SPACs are not", bool(n.halt_card(_h(), _day)) and not any(n.halt_card(_h(**k), _day) for k in (dict(ndaq_reasoncode="LUDP"), dict(ndaq_haltdate="12/30/2026"), dict(ndaq_issuename="Blue Acquisition Corp"), dict(ndaq_resumptiontradetime="10:30:00")))),
+    ("premarket: copper found as a group, one drugmaker is not a group", "copper" in _eg and "drugmakers" not in _eg),
+    ("premarket scan only runs 4:10 to 9:25 on weekdays", n.early_scan({}, _day) == 0),
+    ("short names: Gilead yes, ordinary words no", n.SHORT2T.get("gilead") == "GILD" and not any(w in n.SHORT2T for w in ("target", "bullish", "token", "united", "definitive"))),
+]
+n.cap_of = _cap
+for _d, _v in zip((n.CIK2T, n.NAME2T, n.SHORT2T), _keep):
+    _d.clear(); _d.update(_v)
 n.filing_text, n.cap_of = _real[:2]; n.CIK2T.clear(); n.CIK2T.update(_real[2])
 for name, ok in CHECKS:
     fails += not ok
