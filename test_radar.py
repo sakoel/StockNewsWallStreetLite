@@ -337,6 +337,30 @@ CHECKS += [
     ("volume watch: premarket goes by price", n.vol_hit(_vb(0, _v - 7200, 1.65), 5e3, 1.5, _v - 7200) and n.vol_hit(_vb(0, _v - 7200, 1.54), 5e3, 1.5, _v - 7200) is None),
     ("volume watch: old prices and weekends are ignored", n.vol_hit(_vb(8e4), 5e3, 1.5, _v + 3600) is None and n.vol_hit(_vb(8e4, _v + 2 * 86400), 5e3, 1.5, _v + 2 * 86400) is None),
 ]
+# Dec 31: the copper tariff came out Dec 30 21:48 ET; we posted it at 04:28, only for GUNN, and later said "no headline" for TGB, IE and HBM
+_WH, _gt = "https://www.whitehouse.gov/news/feed/", 1798685280.0      # Dec 30, 2026 21:48 ET
+_fs = "Fact Sheet: President Donald J. Trump Addresses National Security Risks by Protecting the American Copper Refining Industry"
+_pr = "Further Strengthening Actions Taken to Adjust Imports of Copper into the United States"
+_g1 = dict(hl=[]); _c1 = n.gov_alert(_g1, _fs, "", "x", _WH, _gt, _gt + 60)
+_g2 = dict(hl=[]); _c2 = n.gov_alert(_g2, _pr, "", "x", _WH, _gt, _gt + 60)
+_g3 = dict(hl=[]); _c3 = n.gov_alert(_g3, _fs + " - The White House (.gov)", "", "x", GNEWS, _gt, _gt + 300)
+_g4 = dict(hl=[]); _c4 = n.gov_alert(_g4, "Adjusting Imports of Timber and Lumber into the United States", "", "x", _WH, _gt, _gt + 60)
+_COP = {"FCX", "TGB", "IE", "HBM", "GUNN"}
+CHECKS += [
+    ("White House copper fact sheet: card at once, at night, with the whole group", bool(_c1) and _COP <= set(_c1["ticks"]) and _c1["group"] and "closed right now" in _c1["plain"]),
+    ("White House copper proclamation too", bool(_c2) and _COP <= set(_c2["ticks"])),
+    ("same page through Google News", bool(_c3) and "White House (.gov)" not in _c3["title"]),
+    ("proclamation and fact sheet = one card", n.gov_alert(_g1, _pr, "", "y", _WH, _gt, _gt + 120) is None),
+    ("trade decision without a stock list still posts", bool(_c4) and _c4["ticks"] == [] and "no stock list" in _c4["plain"]),
+    ("White House posts that are not decisions stay quiet", not any(n.gov_action(x, "", _WH) for x in ("Remarks by President Trump on Copper Tariffs", "National Mentoring Month, 2027", "Nominations Sent to the Senate", "President Trump Meets With Steelers"))),
+    ("a news site is not the White House", n.gov_action("Trump copper tariff on imports hits miners - Reuters", "", GNEWS) is None),
+    ("a page more than 12 hours old is not posted", n.gov_alert(dict(hl=[]), _fs, "", "x", _WH, _gt, _gt + 13 * 3600) is None),
+    ("group jump 12 hours later finds the decision", (n.topic_headline(_g1, "copper", _gt + 12 * 3600) or {}).get("title") == _fs and n.topic_headline(_g1, "nuclear", _gt + 12 * 3600) is None),
+    ("news version is a decision too", n.policy_move("Trump signs proclamation imposing 15% import duty on refined copper from January 1 - Reuters") and _COP <= set(n.headline_ticks("Trump signs proclamation imposing 15% import duty on refined copper from January 1 - Reuters")[2])),
+    ("a junior miner's own news is not copper-market news", not n.headline_ticks("Buyer Group Signs LOI to Acquire 100% Interest in Historic Robinson Copper Mine in Arizona")[1]
+     and not n.headline_ticks("Marvell Introduces Active Electrical Cable Product Line to Extend Copper Reach for AI")[1]),
+    ("copper names are one theme in the scan", set(n.group_up([("TGB", 23, "copper", ""), ("IE", 17, "copper", ""), ("HBM", 11, "copper", "")])) == {"copper"}),
+]
 n.filing_text, n.cap_of = _real[:2]; n.CIK2T.clear(); n.CIK2T.update(_real[2])
 for name, ok in CHECKS:
     fails += not ok

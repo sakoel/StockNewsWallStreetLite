@@ -111,7 +111,10 @@ GNEWS = ['(Trump OR "White House" OR Bessent) (sign OR veto OR ban OR tariff OR 
          # Dec 29 (Cuba -> Sherritt +92%): world events while they are still talk, when they happen, and small stocks nobody lists
          '("military action" OR "regime change" OR sanctions OR blockade OR nationalize) ("sources say" OR weighs OR threatens OR talks)',
          '(US OR Trump) (strikes OR invades OR "lifts sanctions" OR ousted OR coup) (Reuters OR AP OR CNBC OR Bloomberg)',
-         'shares (double OR doubled OR soar OR skyrocket) after', '(TSX OR OTC OR TSXV) shares (surge OR soar OR jump) (miner OR oil OR company)']   # Dec 22: the WSJ "printing records on paper" miss
+         'shares (double OR doubled OR soar OR skyrocket) after', '(TSX OR OTC OR TSXV) shares (surge OR soar OR jump) (miner OR oil OR company)',
+         # Dec 31 (copper tariff, 6h40m late): White House trade decisions, also through Google in case its own feed is slow
+         '(Trump OR "White House") (tariff OR proclamation OR "Section 232") (copper OR steel OR aluminum OR minerals OR lumber OR semiconductors)',
+         'site:whitehouse.gov (proclamation OR tariff OR imports OR "fact sheet")']   # Dec 22: the WSJ "printing records on paper" miss
 # =============================================================================================
 
 WEBHOOK = os.environ.get("DISCORD_WEBHOOK", "")
@@ -807,6 +810,9 @@ LINKS = SECTORS + [
     ("cannabis", r"cannabis|marijuana|rescheduling", "MSOS TLRY CGC"),
     ("rare earths", r"rare[ -]earths?|critical minerals?|antimony", "USAR MP CRML UAMY UUUU ALOY TMC NB AREC"),
     ("US-China trade", r"\btruce\b|trade (war|deal|talks?|pact)|busan|(china|beijing|\bxi\b).{0,50}(tariff|trade|agreement|sanction|retaliat\w+|countermeasure)\w*|tariffs?\b.{0,30}(china|chinese)", "MP USAR CRML UUUU NVDA AMD AXTI COHR TSLA BABA PDD"),      # Dec 23: the truce extension hit rare earths in one minute and no topic matched it
+    # Dec 31: the refined copper tariff had no topic, so TGB, FCX, IE and HBM were never tied to it. Needs a market word, so a junior miner's drill results don't count
+    ("copper", r"\bcopper\b.{0,60}\b(tariffs?|dut(y|ies)|imports?|exports?|prices?|futures|refin\w+|supply|shortage|smelt\w+|stocks|record)\b|\b(tariffs?|dut(y|ies)|imports?|exports?|refined|shortage)\b.{0,60}\bcopper\b", "FCX TGB GUNN IE HBM SCCO TECK ERO"),
+    ("steel / aluminum", r"\b(steel|alumini?um)\b.{0,60}\b(tariffs?|dut(y|ies)|imports?|prices?|quotas?)\b|\b(tariffs?|dut(y|ies)|imports?|quotas?)\b.{0,60}\b(steel|alumini?um)\b", "NUE STLD CLF AA CENX"),
     ("flying taxis / robotaxis", r"evtol|air tax\w+|robotax\w+", "JOBY ACHR TSLA PONY")]
 DECISIVE = (r"\b(extend(s|ed)?|(will|to|he.ll|she.ll|soon|going to|plans to) (soon )?(sign|veto)|sign(s|ed)|veto(es|ed)?|agree[ds]?|bans|banned|approve[ds]?|suspend(s|ed)?|halts?|halted|reject(s|ed)?|confirm(s|ed)?|launch(es|ed)? strikes?|cancel(s|led)?"
             r"|(not|won.t|no) .{0,12}veto|backs? down|lift(s|ed)?|impose[ds]?|block(s|ed)?|order(s|ed) .{0,30}(ban|halt|review))\b")      # a decision, not talk about one
@@ -819,6 +825,58 @@ def outlet_off(title):
 
 
 HOLDINGS_SET = set(HOLDINGS)
+
+# ------------------------- WHITE HOUSE, RIGHT AWAY (Sako, Dec 31: the copper tariff came out 21:48 ET, we posted at 04:28 and only for GUNN) -------------------------
+# Its titles rarely say "signs" or "bans", so they never counted as a decision and waited for a price to move, which can't happen at night.
+GOV_SAME, GOV_KEEP, GOV_LATE, GOV_PER_DAY = 3 * 3600, 24 * 3600, 12, 8     # one card per topic per 3 hours, remembered 24h, accepted up to 12 hours late
+GOV_TRADE = r"\btariffs?\b|\bimport(s|ed)?\b|\bexport(s|ed)?\b|\bdut(y|ies)\b|section (232|301)|\bquotas?\b"
+GOV_SKIP = r"^(remarks|readout|statement|gallery|photos?|video|icymi|what they are saying|press (briefing|gaggle)|nominations?|president.s (daily )?schedule)|\b(day|week|month), 20\d\d|flags? (at|to) half|disaster declaration"
+
+
+def white_house(title, url):
+    return "whitehouse.gov" in url.lower() or bool(re.search(r" - (the )?white ?house(\.gov| \(\.gov\))?$", title.lower().strip()))
+
+
+def gov_action(title, summary="", url=""):
+    """(topic, tickers) for a White House document about something tradable. ("trade", []) = a trade decision we have no stock list for. None = not one."""
+    head = outlet_off(title)
+    if not white_house(title, url) or re.search(GOV_SKIP, head.lower()):
+        return None
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html.unescape(summary)))[:600]
+    paper = bool(re.search(r"^fact sheet", head.lower()))
+    trade = bool(re.search(GOV_TRADE, head.lower()))
+    # "Copper Refining Industry" in a fact sheet title is enough; the summary only helps when the title itself is a decision
+    for where in (head, f"{head} {text}" if paper or trade else ""):
+        _, topic, tied = headline_ticks(where) if where else ("", "", [])
+        if topic and tied and (paper or trade or re.search(DECISIVE, head.lower())):
+            return topic, tied
+    return ("trade", []) if trade else None
+
+
+def gov_seen(st, topic, now, secs):
+    """The latest decision on this topic that we posted within secs, or None."""
+    st["gov"] = [g for g in st.get("gov", []) if now - g["t"] < GOV_KEEP]
+    parts = set(topic.split(" + "))
+    return next((g for g in reversed(st["gov"]) if now - g["t"] < secs and parts & set(g["topic"].split(" + "))), None)
+
+
+def gov_alert(st, title, summary, link, url, pub, now):
+    """A card for a fresh White House decision, sent whether or not a price has moved. None if it is not one, or this topic just had its card."""
+    hit = gov_action(title, summary, url)
+    if not hit or not -600 < now - pub < GOV_LATE * 3600:
+        return None
+    topic, tied = hit
+    same = topic if tied else "trade: " + " ".join(sorted(words(outlet_off(title))))[:80]
+    today = sum(now - g["t"] < 20 * 3600 for g in st.get("gov", []))
+    if gov_seen(st, same, now, GOV_SAME) or today >= GOV_PER_DAY:
+        return None
+    st["gov"].append(dict(t=now, pub=pub, topic=same, title=outlet_off(title)[:220], link=link))
+    plain = (f"The White House published a decision that touches **{topic}** stocks. These can move fast, in either direction. The list is the whole group: check who really gains." if tied else
+             "The White House published a trade decision. I have no stock list for this topic, so check which companies it touches.")
+    if closed_until(now) != now:
+        plain += " Premarket and after-hours trading are closed right now, so prices may not show the reaction yet."
+    return dict(fresh="🆕 **NEW**" if now - pub <= NEW_SECS else "🕒 **LATE** · I only just received this", policy=True, ticks=tied[:9], group=True, title=outlet_off(title), link=link,
+                summ=summary[:3000], src="🏛️ Government", when=ago(pub, now), tag="WHITE HOUSE", plain=plain, read=["Official source", "Not checked against prices yet"], color=PURPLE)
 
 
 def policy_move(title):
@@ -1593,7 +1651,12 @@ def topic_headline(st, topic, now):
         if not related or not 0 <= age < 14 or h["topic"].startswith("new topic") or re.search(LISTY, h["title"].lower()):
             continue
         hs.append((min(h["n"], 10) / 2 + (6 if re.search(DECISIVE, h["title"].lower()) else 0) + (3 if h["tier"] <= 2 else 0) - age, h["pub"], h))
-    return max(hs, key=lambda x: x[:2])[2] if hs else None
+    best = max(hs, key=lambda x: x[:2])[2] if hs else None
+    if not best or not re.search(DECISIVE, best["title"].lower()):       # Dec 31: "no headline" for copper, 5 hours after we posted the tariff ourselves
+        g = gov_seen(st, topic, now, GOV_KEEP)
+        if g:
+            return next((h for h in st["hl"] if h["title"] == g["title"]), None) or dict(title=g["title"], link=g["link"], sum="", pub=g["pub"], n=1, tier=1, topic=g["topic"], tied=[], named=[])
+    return best
 
 
 def spike_groups(st, hits, now):
@@ -2669,6 +2732,7 @@ def main():
         st["slow_t"] = now
 
     # 1) collect + classify + group into stories
+    gov_cards = []
     stories = []                                   # [classification, words, key, n_sources, link]
     for url in FEEDS:
         if not slow and not re.search(r"sec\.gov|globenewswire|prnewswire|businesswire|newswire\.com|nvidianews|war\.gov|fda\.gov|whitehouse", url):
@@ -2699,6 +2763,13 @@ def main():
                     if rank:
                         st["sec_q"].append(dict(rank=rank, title=e.get("title", ""), link=e.get("link", ""), summary=e.get("summary", "")[:3000], pub=calendar.timegm(p0), src=url))
                 continue
+            if p0 and not first_run and white_house(e.get("title", ""), url):
+                try:
+                    card = gov_alert(st, e.get("title", ""), e.get("summary", ""), e.get("link", ""), url, calendar.timegm(p0), now)
+                    if card:
+                        gov_cards.append(card)
+                except Exception as ex:
+                    print("white house error", str(ex)[:120])
             if fresh(e, now):
                 buzz_note(st, e.get("title", ""), url, now)
                 note_ai(st, e.get("title", ""), e.get("link", ""), url, now)
@@ -2748,16 +2819,21 @@ def main():
     def already(w, k):
         return any(same_story(w, set(p["w"]), k, tuple(p["k"])) for p in st["posted"])
 
-    alerts = official_alerts(st, now)
+    alerts, gov_new = official_alerts(st, now), []
+    alerts += [(40, card, None, None, None, "vip") for card in gov_cards]
     # 4) SCOOP alerts: credible early stories, posted before the stock moves
     for c, w, k, n, link in stories:
         if c["kind"] in ("THEME", "RUMOR") and not c["tick"]:
             topic = headline_ticks(c["title"])[1]
+            if topic and gov_seen(st, topic, now, GOV_SAME):
+                continue                                # the White House card for this is already out
             st["topic_t"] = {x: v for x, v in st.get("topic_t", {}).items() if now - v < 12 * 3600}
             if topic in st["topic_t"] and not (re.search(DECISIVE, c["title"].lower()) and now - st["topic_t"][topic] > 600):
                 continue
             if topic and is_scoop(c, n) and not already(w, k):
                 st["topic_t"][topic] = now
+                if c.get("policy"):
+                    gov_new.append(dict(t=now, pub=c["pub"], topic=topic, title=outlet_off(c["title"])[:220], link=link))
         if is_scoop(c, n) and not already(w, k):
             if now - c.get("first", now) > NEW_SECS:
                 continue                                # old news or a rewrite of it. If stocks still move on it, headline_watch() posts it as STILL MOVING
@@ -2782,6 +2858,7 @@ def main():
     # 5) post within budgets
     et = dt.datetime.utcnow() - dt.timedelta(hours=5)
     market = et.weekday() < 5 and (8, 0) <= (et.hour, et.minute) <= (16, 30)
+    st["gov"] = st.get("gov", []) + gov_new         # added after the loop, so two topics in one run don't hide each other
     chosen = pick_alerts(alerts, st, market, (et.hour, et.minute) < (9, 30))
     room = len(chosen)
     for _, text, story, t, side, kind in chosen:
