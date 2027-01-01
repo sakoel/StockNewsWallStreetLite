@@ -20,6 +20,7 @@ THEMES={
  'CRYPTO POLICY':'COIN CRCL HOOD BLSH GLXY MSTR BTBT',
  'CHINA STIMULUS':'BABA PDD JD BIDU NIO XPEV LI',
  'GOLD/SILVER':'HL CDE AG EXK PAAS NGD',
+ 'COPPER':'TGB IE HBM ERO GUNN TMQ COPR FCX SCCO TECK',
  'LITHIUM':'ALB SQM LAC SGML PLL',
  'BIOTECH':'',
 }
@@ -33,6 +34,11 @@ for q in ('small_cap_gainers','day_gainers','aggressive_small_caps'):
     try:
         for x in yf.screen(q,count=100)['quotes']: seen[x['symbol']]=x
     except Exception as e: print('screen fail',q,e)
+# Dec 31: Yahoo's ready-made lists leave out small NYSE American stocks, so IE +17% and TMQ +13% were invisible while copper ran. This list asks for every US stock up 8%+
+try:
+    q=yf.EquityQuery
+    for x in yf.screen(q('and',[q('gt',['percentchange',8]),q('eq',['region','us']),q('lte',['intradaymarketcap',2e10]),q('gte',['intradayprice',1]),q('gt',['dayvolume',100000])]),sortField='percentchange',sortAsc=False,size=250)['quotes']: seen[x['symbol']]=x
+except Exception as e: print('screen fail all-US',str(e)[:80])
 rows=[]
 for s,x in seen.items():
     p=x.get('regularMarketPrice') or 0; ch=x.get('regularMarketChangePercent') or 0; v=x.get('regularMarketVolume') or 0

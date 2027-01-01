@@ -1570,7 +1570,7 @@ NEWS_TOPICS = [
     ("lumber / homebuilders", r"\blumber\b|\btimber\b|homebuild\w+|housing (market|supply|plan|emergency|starts)|new homes?\b", "DHI LEN PHM TOL KBH WY LPX UFPI"),
     ("single-family landlords", r"single.family (homes?|rentals?)|institutional (investors?|landlords?|home)", "INVH AMH BX"),
     ("mortgage", r"mortgage (bonds?|rates?|lenders?|securities)|fannie|freddie", "FNMA FMCC RKT UWMC PFSI OPEN"),
-    ("carmakers", r"\b(cars?|autos?|automakers?|vehicles?|auto parts)\b.{0,40}(tariff|dut(y|ies)|import|mandate|credit|emission)\w*|(tariff|dut(y|ies)|import\w*|credit|emission).{0,40}\b(cars?|autos?|automakers?|vehicles?|auto parts)\b", "GM F STLA TSLA RIVN TM HMC"),
+    ("carmakers", r"\b(cars?|autos?|automobiles?|automotive|automakers?|vehicles?|auto parts)\b.{0,40}(tariff|dut(y|ies)|import|mandate|credit|emission)\w*|(tariff|dut(y|ies)|import\w*|credit|emission).{0,40}\b(cars?|autos?|automobiles?|automotive|automakers?|vehicles?|auto parts)\b", "GM F STLA TSLA RIVN TM HMC"),
     ("truck makers", r"\b(heavy(-duty)?|semi)[- ]trucks?\b|\btrucks? (and|tariff|import)", "PCAR CMI OSK ALSN"),
     ("drones", r"\bdrones?\b|unmanned air", "RCAT AVAV KTOS ONDS UMAC DPRO"),
     ("robots", r"\brobot(s|ics)?\b(?!axi)|industrial machinery|humanoid", "SYM ROK TER SERV RR PDYN"),
@@ -1774,7 +1774,9 @@ SELLS = [(rx, k.split()) for rx, k in (           # who already sells it, so a t
     (r"\bcopper\b", "TGB FCX"), (r"rare[ -]earths?|\bmagnets?\b", "MP UUUU"), (r"\bantimony\b", "UAMY"), (r"\btungsten\b", "ALM"), (r"\blithium\b", "ALB SGML"), (r"\buranium\b", "UUUU UEC URG LEU CCJ"),
     (r"\bsteel\b", "CLF NUE STLD"), (r"\balumini?um\b", "CENX KALU AA"), (r"\bsolar\b|polysilicon", "TE FSLR"), (r"\bdrones?\b|unmanned air", "UMAC RCAT ONDS AVAV"), (r"\bbatter(y|ies)\b|energy storage", "EOSE FLNC"),
     (r"\blumber\b|\btimber\b", "UFPI WY"), (r"\bfurniture\b|\bcabinets?\b", "MBC ETD LZB"), (r"\btrucks?\b", "PCAR"))]
-GR_TALK = r"\b(weighs?|weighing|considers?|considering|mulls?|may|might|could|sources|reportedly|people familiar|threatens?|talks|plans? to|expected to|looks? at|eyes|proposes?)\b"
+GR_TALK = r"\b(weighs?|weighing|considers?|considering|mulls?|may|might|could|sources|reportedly|people familiar|threatens?|talks|plans? to|expected to|looks? at|eyes|proposes?|reports? of|possibl[ey]|potential(ly)?(?! (value|\$))|rumou?r\w*)\b"      # Dec 31: "report of possible fresh US strikes on Iran" passed as official
+# the headline itself says the price already ran ("Oil prices surge 6% on ..."), so the first move is gone. "raises prices 30%" is the news, not a reaction
+GR_RAN = r"\b(surg|jump|soar|spik|rall|skyrocket|climb|gain|plung|tumbl|slump|sink|crash)\w*\b.{0,20}?\b([3-9]|\d\d+)(\.\d+)?\s?(%|percent)"
 GR_LIMIT = r"\btariffs?\b|\bdut(y|ies)\b|\bimports?\b|\bexports?\b|export controls?|section 232|\bquotas?\b|price floors?|\bshipments\b"
 GR_CUT = r"\b(halts?|suspends?|blocks?|stops?|bans?|curbs?|restricts?|limits?|cuts?|ends?)\W+(\w+\W+){0,5}?(exports?|imports?|shipments)\b(?!\W+(bans?|curbs?|controls?|limits?|restrictions?|tariffs?|dut))"
 
@@ -1853,11 +1855,12 @@ def grade(card, now):
         except Exception as e:
             print("grade price error", first, str(e)[:80])
     age = now - g["pub"]
-    early = closed or (age <= GR_AGE and (mv is None and age <= 900 or mv is not None and abs(mv) < GR_MOVED))
+    ran = bool(re.search(GR_RAN, low))
+    early = not ran and (closed or age <= GR_AGE and (mv is None and age <= 900 or mv is not None and abs(mv) < GR_MOVED))
     checks = [(g["official"] and not talk, "Official, not just talk", "Only talk so far, nothing signed" if talk else "Not from an official source"), (direct, "Direct: " + why, "Not direct: " + why),
               (bool(small), f"Small enough to move: {first} is worth {dollars(caps[first])}" + (f", {low52:.0f}% below its 1-year high" if low52 >= 20 else "") if small else "", "Big company, moves less" if any(caps.values()) else "Company size not found"),
               (early, "Early: " + ("normal trading is closed, most people can't react yet" if closed else f"{first} {mv:+.1f}% since the news" if mv is not None else "just came out"),
-               f"Late: {first} already moved {mv:+.1f}%" if mv is not None and abs(mv) >= GR_MOVED else f"Late: the news is {age / 3600:.0f}+ hours old" if age > GR_AGE else "Price reaction not found")]
+               "Late: the headline says the price already jumped" if ran else f"Late: {first} already moved {mv:+.1f}%" if mv is not None and abs(mv) >= GR_MOVED else f"Late: the news is {age / 3600:.0f}+ hours old" if age > GR_AGE else "Price reaction not found")]
     n = sum(bool(c[0]) for c in checks)
     out = dict(card, extra=[("Check first", " ・ ".join(small + [t for t in lead if t not in small]))] + card.get("extra", []) + [("The 4 checks", "\n".join(f"{'✅' if ok else '❌'} {a if ok else b}" for ok, a, b in checks))])
     if kind in ("topic", "talk"):
@@ -2224,7 +2227,7 @@ def late_headlines(st, now):
 # The normal spike alert needs a $100M company and $500K in 10 minutes, so it can never see these. Yahoo has no premarket volume: before 9:30 only the price counts.
 VOL_WATCH = {"TPET": "Iran / oil", "BATL": "Iran / oil", "INDO": "Iran / oil"}
 VOL_UNTIL = "2027-01-15"                    # the list switches itself off after this day
-VOL_X, VOL_USD, VOL_PRE, VOL_AGAIN, VOL_PER_DAY = 6.0, 5e4, 8.0, 2700, 4      # x normal, dollars in 5 minutes, premarket % move, seconds between posts, posts per stock per day
+VOL_X, VOL_USD, VOL_PRE, VOL_AGAIN, VOL_PER_DAY, VOL_MORE = 6.0, 5e4, 8.0, 2700, 4, 8.0      # x normal, dollars in 5 minutes, premarket % move, seconds between posts, posts per stock per day, % further than the last post
 
 
 def vol_hit(bars, base, prev, now):
@@ -2242,6 +2245,11 @@ def vol_hit(bars, base, prev, now):
     if (4, 0) <= (et.hour, et.minute) < (9, 30) and abs(day) >= VOL_PRE:
         return dict(px=px, day=day, usd=0, x=0)
     return None
+
+
+def vol_new(last, h):
+    """Dec 31: BATL and INDO got 7 cards before 10am saying the same thing. Again only when the first real volume shows up after the open, or the price went another 8% either way."""
+    return not last or bool(h["usd"]) and not last[1] or abs(h["px"] / last[0] - 1) * 100 >= VOL_MORE
 
 
 def vol_watch(st, now):
@@ -2271,6 +2279,9 @@ def vol_watch(st, now):
         said = vw["said"].setdefault(t, [])
         if not h or len(said) >= VOL_PER_DAY or (said and now - said[-1] < VOL_AGAIN):
             continue
+        if not vol_new(vw.setdefault("last", {}).get(t), h):
+            continue
+        vw["last"][t] = [h["px"], bool(h["usd"])]
         said.append(now); n += 1
         news, up = own_headline(st, t, t, now), h["day"] >= 0
         size = f"${h['usd'] / 1000:,.0f}K traded in 5 minutes, {h['x']:.0f}x normal" if h["usd"] else "Premarket: price only, volume is not visible before 9:30"

@@ -516,8 +516,15 @@ GR = [("copper tariff at night: strong, TGB first", _g1b.startswith("🚨🚨�
        and n.big_news("Trump's 50% tariffs on Canadian auto and steel goods set to take effect Jan. 1 - CNBC", "", G) is None),
       ("a new tariff that names its start date still counts", "STRONG" in _gr("Trump imposes 15% tariff on refined copper, set to take effect Jan. 1 - Reuters")[0]),
       ("tariff on Canadian steel does not lead with CLF", "CLF" not in _gr("Trump imposes new tariff on Canadian steel imports - Reuters")[1].get("shout", "CLF")),
+      ("Dec 31: a report of possible strikes after oil already ran 6% gets no banner", _gr("Oil prices surge 6% on report of possible fresh US strikes on Iran - Reuters")[0] == ""),
+      ("a headline that says the price already jumped is late", "missing: late" in _gr("Copper miners surge 12% as Trump imposes 15% tariff on refined copper - Reuters")[1].get("banner", "")),
+      ("a price rise that IS the news is not late", "STRONG" in _gr("Samsung raises DRAM prices 30% - Reuters")[0]),
       ("small sites never earn a banner", _gr("NSA urges faster shift to post-quantum encryption - Israel Defense")[0] == ""),
       ("no clear winner, no grade", _gr("FAA grounds SpaceX Falcon 9 after failure - Reuters")[0] == "" and _gr("Trump signs order cutting prescription drug prices - Reuters")[0] == "")]
+_v0, _v1, _v2, _v3 = dict(px=1.60, usd=0), dict(px=1.62, usd=0), dict(px=1.94, usd=9e4), dict(px=1.95, usd=9e4)
+CHECKS += [("White House car papers name the carmakers on the first card", all({"GM", "F"} <= set((n.gov_action(x, "", "https://www.whitehouse.gov/x") or ("", []))[1]) for x in
+                ("Strengthening Actions Taken to Adjust Imports of Automobiles and Their Parts into the United States", "Further Strengthening American Automotive Manufacturing and Adjusting Imports of Automobiles and Automobile Parts into the United States"))),
+           ("volume watch: no repeat at the same price, yes on the first real volume or another 8%", n.vol_new(None, _v0) and not n.vol_new([1.60, False], _v1) and n.vol_new([1.60, False], dict(px=1.61, usd=9e4)) and n.vol_new([1.60, True], _v2) and not n.vol_new([1.94, True], _v3))]
 CHECKS += [("grade: " + a, bool(b)) for a, b in GR]
 # his own setups: (headline, name that must lead, name that could be hurt or "", talk only?)
 MYCASES = [("US and Iran reach ceasefire agreement - Reuters", "TZOO", "TPET", False), ("US, Iran in talks on ceasefire deal, sources say - Reuters", "TZOO", "TPET", True), ("US launches strikes on Iranian nuclear sites - Reuters", "TPET", "TZOO", False),
