@@ -2291,7 +2291,68 @@ def vol_watch(st, now):
     return n
 
 
+# ------------------------- TINY COPYCATS (Sako, Jan 1: "u should've let me know": COPR went $0.73 to $1.76 twelve hours after the copper tariff) -------------------------
+# When a group is running, traders look for the cheapest stock with the same word in its name, often hours later. Every other alert needs a $75M+ company, so none could see COPR ($11M).
+COPY_UP, COPY_USD, COPY_X, COPY_CAP, COPY_LEAD, COPY_EVERY, COPY_PER_DAY = 12.0, 5e5, 5.0, 3e8, 8.0, 110, 4     # up today %, dollars traded, x normal daily volume, biggest size, group leaders up %, seconds between checks
+COPY_NAMES = {"copper": r"\bcopper\b", "rare earths": r"rare earth|critical (mineral|metal|material)|antimony|\bmagnets?\b", "lithium": r"lithium", "nuclear": r"nuclear|uranium|atomic|fission", "oil": r"\b(oil|petrol\w*|crude)\b",
+              "steel / aluminum": r"\bsteel\b|alumini?um", "drones": r"drone|unmanned|\buav\b", "solar": r"solar", "cannabis": r"cannabis|marijuana|hemp", "gold miners": r"\bgold\b", "silver miners": r"\bsilver\b",
+              "batteries / storage": r"batter(y|ies)|energy storage", "space": r"\bspace\b|satellite|orbital|rocket", "robots": r"robot", "natural gas / LNG": r"natural gas|\blng\b", "shipping": r"shipping|tankers?|maritime", "memory chips": r"\bmemory\b"}
+QUANTUM = "IONQ RGTI QBTS QUBT LAES ARQQ BTQ"
+
+
+def copycats(quotes):
+    """quotes: [(ticker, name, % today, price, shares traded, normal shares a day, size)]. Returns [(group, leaders, copycats)] for groups where 2+ known names are running."""
+    groups = {}
+    for name, _, k in LINKS + NEWS_TOPICS + [("quantum", "", QUANTUM)]:
+        if name in COPY_NAMES or name == "quantum":
+            groups.setdefault(name, set()).update(k.split())
+    out = []
+    for name, known in groups.items():
+        lead = sorted(((q[0], q[2]) for q in quotes if q[0] in known and q[2] >= COPY_LEAD and q[6] >= GR_MIN), key=lambda x: -x[1])
+        if len(lead) < 2:
+            continue
+        rx = COPY_NAMES.get(name, r"quantum")
+        tiny = [q for q in quotes if q[0] not in known and re.search(rx, q[1].lower()) and not re.search(r"warrant|\bunits?\b|\brights?\b|acquisition corp|\betf\b|\bfund\b", q[1].lower())
+                and not (len(q[0]) == 5 and q[0][-1] in "WRU") and q[2] >= COPY_UP and q[3] * q[4] >= COPY_USD and q[4] >= COPY_X * max(q[5], 1) and 0 < q[6] <= COPY_CAP]
+        if tiny:
+            out.append((name, lead, sorted(tiny, key=lambda q: -q[3] * q[4])))
+    return out
+
+
+def copycat_watch(st, now):
+    et = dt.datetime.fromtimestamp(now, dt.timezone(dt.timedelta(hours=-5)))
+    day, cc = et.date().isoformat(), st.setdefault("copy", {})
+    if et.weekday() >= 5 or not (9, 32) <= (et.hour, et.minute) < (16, 0) or now - cc.get("t", 0) < COPY_EVERY:
+        return 0
+    cc["t"] = now
+    if cc.get("day") != day:
+        cc.update(day=day, said=[])
+    if len(cc["said"]) >= COPY_PER_DAY:
+        return 0
+    import yfinance as yf
+    q = yf.EquityQuery
+    got = yf.screen(q("and", [q("gt", ["percentchange", COPY_LEAD]), q("eq", ["region", "us"]), q("gte", ["intradayprice", 0.2]), q("gt", ["dayvolume", 100000])]), sortField="dayvolume", sortAsc=False, size=250)["quotes"]
+    got = [x for x in got if not x.get("regularMarketTime") or now - x["regularMarketTime"] < 3600]          # on a holiday Yahoo still shows the last day
+    rows = [(x["symbol"], x.get("longName") or x.get("shortName") or "", x.get("regularMarketChangePercent") or 0, x.get("regularMarketPrice") or 0, x.get("regularMarketVolume") or 0, x.get("averageDailyVolume3Month") or 0, x.get("marketCap") or 0) for x in got]
+    n = 0
+    for name, lead, tiny in copycats(rows):
+        for t, who, up, px, vol, avg, cap in tiny[:2]:
+            if t in cc["said"] or len(cc["said"]) >= COPY_PER_DAY:
+                continue
+            cc["said"].append(t); n += 1
+            h = next((g for g in reversed(st.get("gov", [])) if name in g["topic"]), None) or topic_headline(st, name, now)
+            send(dict(ticks=[t], title=h["title"] if h else f"{name.capitalize()} stocks are running and {who} is joining", link=h["link"] if h else f"https://finance.yahoo.com/quote/{t}", summ="", fresh="🐣 **TINY COPYCAT**", src="Copycat watch", when="right now", tag="UP",
+                      plain=f"**{who}** is a tiny stock ({dollars(cap)}) with the same word in its name as the {name} group, and traders are now piling in. It may not gain anything from the news itself. These can double or drop just as fast.",
+                      extra=[("Real group, moving today", "\n".join(f"📈 **{a}** {b:+.1f}%" for a, b in lead[:4]))],
+                      read=[f"{t} {up:+.0f}% today, now ${px:.2f}, {vol / max(avg, 1):.0f}x a normal day's volume", "Tiny companies often sell new shares into a jump", "Not a buy signal. New and untested"], color=ORANGE))
+    return n
+
+
 def spike_watch(st, now):
+    try:
+        copycat_watch(st, now)
+    except Exception as e:
+        print("copycat error", str(e)[:160])
     try:
         vol_watch(st, now)
     except Exception as e:

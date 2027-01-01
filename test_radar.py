@@ -525,6 +525,10 @@ _v0, _v1, _v2, _v3 = dict(px=1.60, usd=0), dict(px=1.62, usd=0), dict(px=1.94, u
 CHECKS += [("White House car papers name the carmakers on the first card", all({"GM", "F"} <= set((n.gov_action(x, "", "https://www.whitehouse.gov/x") or ("", []))[1]) for x in
                 ("Strengthening Actions Taken to Adjust Imports of Automobiles and Their Parts into the United States", "Further Strengthening American Automotive Manufacturing and Adjusting Imports of Automobiles and Automobile Parts into the United States"))),
            ("volume watch: no repeat at the same price, yes on the first real volume or another 8%", n.vol_new(None, _v0) and not n.vol_new([1.60, False], _v1) and n.vol_new([1.60, False], dict(px=1.61, usd=9e4)) and n.vol_new([1.60, True], _v2) and not n.vol_new([1.94, True], _v3))]
+_cq = [("TGB", "Trekor Metals Limited", 17, 6.8, 5e6, 4e6, 2.6e9), ("FCX", "Freeport-McMoRan Inc.", 13, 56, 9e6, 1.5e7, 8e10), ("COPR", "Idaho Copper Corporation", 19, 0.73, 2e6, 1.3e5, 1.3e7), ("COPRW", "Idaho Copper Corporation Warrant", 40, 0.4, 5e6, 100, 1e7), ("CPRT", "Copart, Inc.", 20, 9, 9e6, 1e5, 2e8)]
+_cc = n.copycats(_cq)
+CHECKS += [("tiny copycat: COPR found while copper runs, warrants and look-alike names are not", [(g, [q[0] for q in x]) for g, _, x in _cc] == [("copper", ["COPR"])]),
+           ("tiny copycat: silent when the group is not running, or the stock barely trades", not n.copycats(_cq[1:]) and not n.copycats(_cq[:2] + [("COPR", "Idaho Copper Corporation", 19, 0.73, 2e5, 1.3e5, 1.3e7)]))]
 CHECKS += [("grade: " + a, bool(b)) for a, b in GR]
 # his own setups: (headline, name that must lead, name that could be hurt or "", talk only?)
 MYCASES = [("US and Iran reach ceasefire agreement - Reuters", "TZOO", "TPET", False), ("US, Iran in talks on ceasefire deal, sources say - Reuters", "TZOO", "TPET", True), ("US launches strikes on Iranian nuclear sites - Reuters", "TPET", "TZOO", False),
